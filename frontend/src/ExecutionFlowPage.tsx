@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   App,
@@ -29,6 +29,7 @@ export function ExecutionFlowPage({
 }) {
   const navigate = useNavigate(),
     { message } = App.useApp();
+  const [params] = useSearchParams();
   const run = useQuery<Doc>({
     queryKey: ["execution-flow-run", runId],
     queryFn: () => api(`/runs/${runId}`),
@@ -39,7 +40,9 @@ export function ExecutionFlowPage({
     queryKey: ["execution-flow-definition", runId],
     queryFn: () => api(`/runs/${runId}/flow`),
   });
-  const [caseId, setCaseId] = useState<number>(),
+  const [caseId, setCaseId] = useState<number | undefined>(
+      Number(params.get("caseId")) || undefined,
+    ),
     [area, setArea] = useState("steps"),
     [selected, setSelected] = useState<string>(),
     [follow, setFollow] = useState(true),
