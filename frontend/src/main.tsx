@@ -1,4 +1,5 @@
 import { resourceMetadataColumns } from "./resourceMetadata";
+import { DashboardPage } from "./DashboardPage";
 import { reserveExecutionTab } from "./executionTab";
 import React, { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
@@ -53,6 +54,7 @@ import {
   LogoutOutlined,
   ArrowRightOutlined,
   DeploymentUnitOutlined,
+  BarChartOutlined,
 } from "@ant-design/icons";
 import { api, login, time, labels, type Doc } from "./api";
 import { StepsEditor, JsonField } from "./StepsEditor";
@@ -74,6 +76,7 @@ const client = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } },
 });
 const nav = [
+  ["dashboard", "数据大盘", <BarChartOutlined />],
   ["projects", "项目管理", <DeploymentUnitOutlined />],
   ["apis", "接口管理", <ApiOutlined />],
   ["simple-cases", "接口用例", <ExperimentOutlined />],
@@ -83,6 +86,7 @@ const nav = [
   ["members", "成员管理", <TeamOutlined />],
 ];
 const titles: Record<string, [string, string]> = {
+  dashboard: ["数据大盘", "查看用例资产与最近执行状态。"],
   members: ["成员管理", "管理全局账号与角色。"],
   projects: ["项目管理", "管理项目与环境配置。"],
   "simple-cases": [
@@ -430,7 +434,7 @@ function Workspace() {
       ),
     enabled:
       logged === true &&
-      !["runs", "projects", "members"].includes(section) &&
+      !["runs", "projects", "members", "dashboard"].includes(section) &&
       (section !== "environments" || !!project),
   });
   const jobScenarios = useQuery<Doc[]>({
@@ -753,7 +757,9 @@ function Workspace() {
               : "content"
           }
         >
-          {section === "projects" ? (
+          {section === "dashboard" ? (
+            <DashboardPage />
+          ) : section === "projects" ? (
             <ProjectsPage
               projects={projects.data || []}
               loading={projects.isLoading}
