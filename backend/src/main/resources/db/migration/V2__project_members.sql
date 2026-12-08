@@ -1,0 +1,2 @@
+CREATE TABLE platform_account (id BIGINT AUTO_INCREMENT PRIMARY KEY,username VARCHAR(255) NOT NULL UNIQUE,password_hash VARCHAR(255) NOT NULL);
+CREATE TABLE project_member (id BIGINT AUTO_INCREMENT PRIMARY KEY,project_id BIGINT,username VARCHAR(255),role VARCHAR(255),UNIQUE(project_id,username));

@@ -1,0 +1,287 @@
+# API Flow 技术设计
+
+更新日期：2026-12-08。本文描述当前实现，不将早期规划作为已实现能力。产品行为见 [产品说明](product.md)，启动与部署命令见 [README](../README.md)。
+
+## 1. 技术栈与代码结构
+
+| 层 | 当前方案 |
+| --- | --- |
+| 后端 | Java 21 目标版本、Spring Boot 4.0.1、Spring MVC / Security、Spring Data JPA |
+| 存储 | MySQL、Flyway；Hibernate ddl-auto=validate |
+| 前端 | React 19、TypeScript、Vite、Ant Design 6、React Router、TanStack Query |
+| 执行 | Java HttpClient、JSONPath、受限表达式、JSON Schema 校验 |
+| 验证 | JUnit / Spring Boot Test、H2 MySQL 模式、Vitest，以及独立 MySQL/API 验证 |
+
+依赖声明和精确安装版本以 pom.xml、package.json、package-lock.json 为准。H2 用于快速集成测试，不替代 MySQL 验证。
+
+当前为模块化单体，没有 Redis、消息中间件或独立执行节点：
+
+~~~text
+React Web ──同源 /api/v1── Spring Boot
+                           ├─ 身份、权限、配置管理、查询
+                           ├─ Worker 调度扫描 → job_run 持久队列
+                           ├─ Worker 认领 → Engine → 被测 HTTP 服务
+                           └─ JPA / JDBC → MySQL
+~~~
+
+主要后端类均位于 backend/src/main/java/com/apiflow：
+
+| 类 | 职责 |
+| --- | --- |
+| Security / Access / AccessInterceptor | 登录、CSRF、全局权限、写操作审计 |
+| ApiController / MemberController / ImportController | REST 入口 |
+| Catalog / ProjectService | 定义、环境、引用校验、项目及定义删除 |
+| RunService / Worker | Job 配置、触发、认领、心跳、终态及运行删除 |
+| Engine / Expression / ScenarioValidator | 步骤执行、变量、条件和结构校验 |
+| ReportStore / Maintenance | 分表报告、明细查询及保留策略 |
+| Secrets / TargetPolicy / BoundedBody | 密钥加密、目标授权及响应大小限制 |
+
+前端实际文件为 frontend/src/main.tsx 及 ProjectsPage、MembersPage、ProjectEnvironmentModal、StepsEditor、HttpRequestPicker、JobCasePicker 等组件；尚未拆为 features 目录，也未使用 OpenAPI 自动生成客户端。
+
+## 2. 数据模型
+
+时间使用 UTC 与 DATETIME(6)，API 时间返回 ISO 8601 字符串。配置实体以 @Version 防止并发覆盖；API/场景对外字段名为 revision，其余配置通常为 version。这些字段仅是乐观锁，不表示发布版本。
+
+| 表 | 当前用途与主要字段 |
+| --- | --- |
+| definition | kind=PROJECT / API / SCENARIO / ENVIRONMENT；project_id、name、document、deleted、environment_code、创建/更新信息、version |
+| platform_account | username、password_hash、role、enabled、version；不关联项目 |
+| inspection_job | scenario_ids、environment_code、params_json、schedule_type、interval_seconds、cron_expression、zone_id、next_fire_at、active_run_id、enabled、deleted、timeout_seconds、fail_fast、version、维护信息 |
+| job_run | job_id、name、trigger_type、scheduled_at、idempotency_key、environment_code、status、snapshot、result、统计、时间、heartbeat_at、cancel_requested、version |
+| scenario_run | run_id、scenario_version_id、name、status、error_summary；历史列名 scenario_version_id 当前存场景 ID |
+| step_run | scenario_run_id、step_key、parent_key、step_id、iteration、status、duration_ms、detail |
+| execution_payload | step_run_id、document，保存请求响应、提取及断言正文 |
+| schedule_gap | job_id、missed_from、missed_to、missed_count |
+| audit_log | username、action、resource、created_at；当前记录操作元信息，不保存完整变更差异 |
+
+没有独立 project、environment_service、execution_task、job_execution_guard 或 inspection_job_case 表：项目与环境存 definition，服务及变量存 document，Job 的场景顺序存 scenario_ids JSON；job_run 同时承担持久队列，inspection_job.active_run_id 承担互斥标记。
+
+inspection_job / job_run 的 project_id、environment_id 等旧列，以及 scenario_environments_json 为迁移兼容字段，不作为当前 Job 所属项目或逐场景环境配置。owner_username 保留执行身份用途，不用于列表所有权隔离。
+
+关键约束包括项目固定环境唯一键、(job_id, scheduled_at)、(job_id, idempotency_key)、步骤 step_key 及 payload.step_run_id 唯一键。外键关联主要由应用维护，永久删除必须显式清理子记录。
+
+## 3. 身份、权限与审计
+
+Spring Security 使用服务端 Session。先 GET /csrf 获取 token 和 headerName，携带 Cookie 及对应 CSRF 请求头，以表单提交 /login；登录后重新获取 CSRF。普通业务请求使用 JSON，写操作仍需 CSRF。
+
+账号角色为 VIEWER、EDITOR、PROJECT_ADMIN、ADMIN，逐级包含权限。Access 按当前数据库状态判断角色及启用状态，不依赖登录时缓存的角色；前端 /me 每 30 秒同步操作入口。
+
+- VIEWER：读取全部项目、定义、环境和报告。
+- EDITOR：增加接口/场景/Job 维护、运行操作与记录删除。
+- PROJECT_ADMIN：增加所有项目及环境维护。
+- ADMIN：增加全局成员管理。
+
+内置管理员由 ADMIN_USER / ADMIN_PASSWORD 配置，不通过成员 API 修改。普通账号密码使用 BCrypt；账号禁用而非删除，避免丢失历史身份。Admin 不得自行禁用或变更自己的角色。
+
+AccessInterceptor 统一校验路由权限，服务层关键操作也校验权限。审计记录成功写操作的方法、路径、用户名和时间。定时执行使用 Job 保存的执行账号身份检查当前执行权限；不是浏览器 Session 的延长。
+
+## 4. 配置、复制、迁移和删除
+
+### 4.1 固定环境与跨项目请求
+
+EnvironmentCode 固定为 Test / Pre / Pro / Res。新项目初始化四套空环境，不允许增删或改名。环境 document 包含 code、services、variables、secrets。
+
+场景 document.supportedEnvironments 为非空数组，默认 ["Test"]。手动运行和 Job 都必须指定一个 environmentCode，所有选中场景均需支持。
+
+创建运行时，Catalog 按 HTTP apiId 解析接口项目的同编码环境，快照保存实际接口和环境映射。Engine 仅在该 HTTP 请求内切换 services/env，完成后恢复场景环境；project 命名空间仍来源于场景项目变量。
+
+### 4.2 配置维护与复制
+
+保存时由服务端生成 createdBy、createdAt、updatedBy、updatedAt，客户端输入不能伪造这些字段。修改保留创建信息；Job 启停记录更新信息，调度不更新维护信息。历史缺失值允许为空。前端列表只显示创建人和创建时间。
+
+复制由前端深拷贝定义或提取 Job 配置白名单，再调用新建 API，无独立复制端点。场景/接口在原项目创建副本；Job 副本 enabled=false，不携带运行信息。界面在创建前允许修改副本内容。
+
+### 4.3 场景所属项目迁移
+
+PUT /projects/{原项目}/scenarios/{id} 的可选 body.projectId 表示目标项目。路径继续校验原归属，revision 检查并发；目标必须是有效 PROJECT，操作需要编辑及以上角色。
+
+事务内更新同一 definition.project_id，保留 ID、创建信息、支持环境、步骤及 HTTP apiId。Job 继续引用同一 ID；后续运行读取目标项目变量及环境，历史快照不改写。接口和环境编辑不支持更改所属项目。
+
+### 4.4 删除边界
+
+| 对象 | 实现与拒绝条件 |
+| --- | --- |
+| 项目 | 逻辑删除项目及所属定义；有运行中引用、外部场景接口引用或未删除 Job 引用项目场景时拒绝，不级联删除 Job |
+| 场景 | 逻辑删除；未删除 Job 引用（含暂停 Job）或 QUEUED/RUNNING 快照引用时拒绝 |
+| 接口 | 逻辑删除；递归检查所有有效场景的 HTTP apiId，以及 QUEUED/RUNNING 快照 apis 引用，存在引用则拒绝 |
+| Job | 逻辑删除并停用调度，有 active_run_id 时拒绝 |
+| 执行记录 | 永久删除，仅限终态且不仍为 Job 的 active_run_id；保留配置和其他运行 |
+
+运行删除顺序为 execution_payload → step_run → scenario_run → job_run，事务中锁定运行行。批量删除接受 1~100 个正整数 ID，去重、按 ID 排序并复用单条校验；任一失败整批回滚。
+
+## 5. 场景协议与执行引擎
+
+步骤协议当前使用 Map / JSON，ScenarioValidator 校验树结构，Engine 通过 switch 分派，不是多态 DTO 或 StepExecutor 注册表。
+
+~~~json
+{
+  "supportedEnvironments": ["Test"],
+  "steps": [
+    {
+      "id": "query",
+      "type": "HTTP",
+      "apiId": 101,
+      "overrides": {"query": {"email": "${vars.email}"}},
+      "extract": [{"name": "httpStatus", "source": "STATUS"}],
+      "assertions": [{"source": "STATUS", "operator": "EQ", "expected": 200}]
+    },
+    {
+      "id": "check_status",
+      "type": "IF",
+      "condition": {"operator": "EQ", "left": "${vars.httpStatus}", "right": 200},
+      "then": [{"id": "done", "type": "TERMINATE", "result": "PASSED"}],
+      "else": [{"id": "failed", "type": "TERMINATE", "result": "FAILED"}]
+    }
+  ],
+  "finally": []
+}
+~~~
+
+以上 apiId 为协议示意，需替换为有效接口；vars.email 需先设置或提取。
+
+| 类型 | 字段 |
+| --- | --- |
+| HTTP | apiId、可选 projectId、overrides、extract、assertions |
+| IF | condition、then、else |
+| FOREACH | collection、itemName、indexName、children |
+| POLL | children、until、maxIterations、intervalMs、timeoutMs |
+| SET_VARIABLE | name、value |
+| WAIT | durationMs |
+| TERMINATE | result=PASSED / FAILED / SKIPPED |
+
+通用字段包括 id、enabled、onFailure；id 在主流程和 finally 全树唯一。默认失败停止，onFailure=CONTINUE 继续但保留失败标记。POLL 先执行子步骤再判断 until，子步骤异常不会自动视为可重试状态。
+
+命名空间为 project、env、run、vars、loop、response，data 当前为空预留。FOREACH 退出恢复外层 loop；每个场景独立上下文。完整占位符保留类型，混合文本执行插值，未定义变量报错，EXISTS 可返回 false。
+
+HTTP overrides 对 headers/query 等对象按键合并，非对象值直接替换。提取先于断言；支持 source=STATUS / DURATION / HEADER / COOKIE / BODY，BODY 使用 JSONPath，HEADER/COOKIE 使用 key。断言和条件支持 EQ、NE、EXISTS、EMPTY、CONTAINS、LENGTH_EQ、GT/GTE/LT/LTE、SCHEMA；条件额外支持 AND/OR/NOT。Schema 使用 Draft 2020-12，禁止远程引用。
+
+### 执行限制
+
+| 项目 | 当前限制 |
+| --- | --- |
+| 静态步骤 / 嵌套 | 500 / 10 层 |
+| 动态执行步骤 | 每场景最多 10000 |
+| FOREACH | 最多 100 项 |
+| POLL | 1~100 次，总超时最多 600000ms |
+| WAIT | 0~60000ms |
+| HTTP | 连接超时 5 秒；请求默认 10000ms，并受剩余执行预算约束 |
+| 响应体 | 1 MiB，超限直接失败，不是截断保存 |
+| 场景主流程 | 最多 10 分钟，并受 Job 剩余预算约束 |
+| Job | 可配置 1~1800 秒，默认 1800 秒 |
+| finally | 引擎另设 10 秒清理预算，进程崩溃不保证执行 |
+
+请求不自动重试、不跟随重定向。步骤边界、循环、等待和 HTTP 等待中检查取消及超时。场景失败标记不会因继续执行清除；清理失败也记为失败，主动取消保留 CANCELED 语义。
+
+## 6. 调度、队列与快照
+
+Worker 每秒扫描到期 Job、排队运行及失联运行；当前进程有 4 个运行工作线程，每个 Job 内场景按顺序串行。platform.worker-enabled=false 会同时关闭该组件的调度、执行与失联扫描。
+
+RunService.trigger 在短事务内锁定 Job，检查计划时点、启停、幂等键和 activeRunId。定时运行使用 (job_id, scheduled_at) 去重，Job 手动触发可携带 Idempotency-Key。存在活跃运行时创建 SKIPPED 记录；正常创建 QUEUED 记录并设置 activeRunId。HTTP 不在入队事务内执行。
+
+固定间隔按计划时点推进，范围 10 秒至 30 天；Cron 使用 Spring 六段格式和 IANA 时区，默认 Asia/Shanghai。超过 60 秒宽限的历史时点合并写入 schedule_gap，推进未来时点，不补跑。预览 API 返回后续五次时点。
+
+Worker 行锁认领 QUEUED，设置 RUNNING / heartbeatAt；90 秒未更新心跳的运行标记 INTERRUPTED，不自动重跑。finish 与释放对应 activeRunId 在同一事务中完成。暂停不取消已有运行；取消排队任务可直接结束，运行中任务由引擎检查取消标记。
+
+状态为 QUEUED、RUNNING、PASSED、FAILED、SKIPPED、CANCELED、INTERRUPTED。运行汇总及场景实际状态同时持久化；请求重试、复杂结果统计和分布式租约不是当前实现。
+
+创建运行时冻结最新场景、接口、环境、项目变量、运行参数和 Job 配置。Job 配置失效或执行账号无权限时，触发可记录 FAILED 而不发送业务请求。历史重跑复制旧快照并创建新运行，仍检查当前权限、场景存在性、环境支持及相关项目有效性。
+
+## 7. 密钥、目标访问与保留策略
+
+Secrets 使用 AES-GCM 随机 IV 加密，部署 SECRET_KEY 至少 32 字符，经 SHA-256 派生密钥。环境快照保存密文，Worker 执行时解密；不是密钥版本引用。当前无密钥版本化轮换机制，更换主密钥前需迁移已有密文及需保留的快照。
+
+环境查询以 ****** 隐藏密钥，保存时保留占位符继续使用旧值。报告按敏感字段名及已知敏感值脱敏，提取出的非空字符串也加入敏感值集合。不要将任意隐私数据都视为能被自动识别；新增敏感字段需配合现有脱敏机制检查。
+
+TargetPolicy 使用部署级 ALLOWED_HOSTS 精确主机白名单，仅允许无内嵌凭据的 HTTP(S)，拒绝解析到链路本地、多播及通配地址。回环和内网地址可在明确授权后使用。当前不按项目保存允许网段，也未实现 DNS 与实际连接 IP 绑定；部署出站网络策略仍需约束目标范围。
+
+Maintenance 启动 60 秒后、每小时清理一次：每批最多 500 条超过 30 天正文，以及 100 条超过 180 天的已结束运行及明细。当前时长在代码固定，非项目可配。正文被清理后 payload 查询返回 expired 标记。
+
+## 8. REST 契约
+
+统一前缀 /api/v1。未登录通常返回 401，权限不足 403，参数或引用状态不允许 400，资源不存在 404，乐观锁冲突 409。业务异常响应为 code、message、traceId；登录/过滤器层错误不保证相同格式。当前没有 fieldErrors 字段契约。
+
+### 身份与配置
+
+| 方法与路径 | 用途 |
+| --- | --- |
+| GET /csrf；POST /login；POST /logout | CSRF、表单登录、登出 |
+| GET /me | 当前账号、角色与权限 |
+| GET/POST /members；PATCH /members/{id} | Admin 管理全局成员 |
+| GET /environment-options | 四环境枚举 |
+| GET/POST /projects；GET/PATCH/DELETE /projects/{id} | 项目查询、创建、修改与删除 |
+| GET /projects/{project}/environments | 查询固定环境 |
+| PUT /projects/{project}/environments/{id} | 修改已有环境 |
+| GET /apis；GET /scenarios | 名称查询与项目多选 |
+| GET/POST /projects/{project}/apis | 项目接口列表与创建 |
+| GET/POST /projects/{project}/scenarios | 项目场景列表与创建 |
+| PUT/DELETE /projects/{project}/apis/{id} | 编辑/删除接口 |
+| PUT/DELETE /projects/{project}/scenarios/{id} | 编辑/迁移/删除场景 |
+| POST /projects/{project}/openapi | OpenAPI 3 JSON 基础导入 |
+
+配置列表通常直接返回数组，并非所有列表都有分页包装。/apis、/scenarios 支持 search、projectIds；projectIds 可重复或逗号分隔，空值表示全部；/apis 还兼容单值 projectId。
+
+成员创建参数为 username、password、role、enabled；修改为 version、role、enabled 和可选 password，空密码保留原值。用户名 3~64 位字母、数字、点、下划线或短横线；密码至少 12 字符且 UTF-8 不超过 72 字节。
+
+### Job 与运行
+
+| 方法与路径 | 用途 |
+| --- | --- |
+| GET/POST /inspection-jobs；PATCH/DELETE /inspection-jobs/{id} | Job 查询、创建、修改、删除 |
+| POST /inspection-jobs/{id}/enable 或 /pause | 启停 |
+| POST /inspection-jobs/{id}/runs | 立即执行，202 返回运行摘要 |
+| POST /scenarios/{id}/runs | environmentCode、可选 params，202 返回运行摘要 |
+| POST /schedules/preview | 调度预览 |
+| GET /runs；GET /runs/{id} | 分页查询、运行详情 |
+| POST /runs/{id}/cancel；POST /runs/{id}/rerun | 停止、按历史快照创建新运行 |
+| DELETE /runs/{id} | 永久删除已结束记录及明细 |
+| POST /runs/batch-delete | {"ids":[1,2]}，成功返回 {"deletedCount":2} |
+| GET /scenario-runs/{id}/steps | 步骤分页，每页 50 |
+| GET /step-runs/{id}/payload | 请求响应、提取与断言正文 |
+
+Job 配置字段为 name、scenarioIds、environmentCode、params、scheduleType、intervalSeconds/cronExpression、zoneId、timeoutSeconds、failFast、enabled；编辑附带 version。当前无独立 GET /inspection-jobs/{id} 详情端点，列表包含编辑所需配置。
+
+GET /runs 返回 items、total、page、pageSize；page 从 0 开始，pageSize 默认 20、最大 100，按 createdAt、id 倒序。查询条件：jobName、status、triggerType、from、to；时间为 ISO 8601。后端保留 jobId 兼容参数，前端不提供该搜索框，并移除旧页面 URL 的 jobId。
+
+jobName 去除首尾空格后忽略大小写，匹配当前 Job 名或运行保存的名称；% / _ 按字面量处理，手动场景运行不匹配。查询在数据库分页前应用，支持组合条件。
+
+旧 /projects/{project}/inspection-jobs 与 /projects/{project}/runs 为兼容路由，仍返回全局资源，不代表项目归属过滤。旧发布接口和项目成员接口不再使用。
+
+## 9. React 交互与缓存
+
+项目、接口和场景查询条件通过 URL 同步。接口/场景项目多选，未选表示全部；场景编辑的原项目用于更新路径，目标项目通过 body.projectId 提交。
+
+环境配置为项目内弹窗；主流程/finally 为场景编辑页两个区域；HTTP 选择器可跨项目。复制使用新建表单，删除使用确认弹窗并展示后端错误。
+
+执行记录每 2 秒轮询；详情仅在 QUEUED/RUNNING 时每 2 秒轮询。步骤正文按需请求。批量删除仅当前页选择，分页或筛选变化清空；成功后清理选中状态及相关缓存，回到第一页。单条删除空页时回退前一页。
+
+Job 名称搜索框固定 240px，与状态、触发方式和时间筛选在 flex 行内排列，窄屏换行。Job 历史入口通过 jobName 跳转，不再使用隐藏的 Job ID 条件。
+
+## 10. 迁移、部署与验证
+
+Flyway SQL 位于 backend/src/main/resources/db/migration，Java 迁移位于 backend/src/main/java/db/migration。当前迁移至 V14：
+
+| 迁移 | 要点 |
+| --- | --- |
+| V1~V6 | 初始数据、成员、报告、审计、调度间隙、Job 参数及逻辑删除 |
+| V7~V10 | 接口/场景直接引用，Job 与运行全局化 |
+| V11 / V12 | 历史开发数据重置与固定四环境初始化 |
+| V13 | 项目成员最高角色映射到全局角色并移除 project_member |
+| V14 | definition 与 inspection_job 创建/更新信息 |
+
+V11 包含已获当时用户授权的历史测试数据删除语句，是历史迁移，不是日常重置或部署操作。升级旧库前需核对迁移状态并备份；本次文档更新不执行迁移、清空数据或改动运行配置。
+
+运行变量包括 DB_URL、DB_USER、DB_PASSWORD、ADMIN_USER、ADMIN_PASSWORD、SECRET_KEY、ALLOWED_HOSTS、PORT。开发脚本读取本地 .env，文档不记录实际密码。application.yml 默认 8080，本地前端代理配置指向 18080，修改时需同步。Vite 代理使用 ^/api/，避免拦截 /apis 页面。
+
+生产采用 HTTPS 同源反向代理，配置 Session Cookie 安全属性、数据库备份和出站访问范围；不能将开发数据库账号作为生产部署要求。多实例去重基于数据库锁和唯一键，但容量、故障恢复及安全隔离仍需专项验证。
+
+~~~bash
+./mvnw -f backend/pom.xml test
+npm --prefix frontend test
+npm --prefix frontend run build
+~~~
+
+最近功能实现验证记录为后端 51 项、前端 3 项测试及前端构建；并已做独立 MySQL/API 验证。此数值是验证快照，不代表覆盖所有生产场景，本次仅修改文档，未重新运行应用测试。
+
+scripts/smoke.py 会创建测试项目、账号、场景、Job 及运行，并调用本地模拟服务；scripts/roles-smoke.py 会创建并禁用角色验证账号。它们不是纯只读检查，不应在未知数据环境直接运行。
+
+后续规划：模块拆分、强类型契约生成、复杂 OpenAPI、数据驱动、通知、分布式执行节点、可配置并发与保留策略、密钥版本化、趋势分析及专项压测。

@@ -1,0 +1,212 @@
+# API Flow · API 接口自动化测试平台
+
+基于 React + Java Spring Boot + JPA + MySQL 的接口自动化平台，支持接口管理、多步骤场景、多环境执行、定时巡检及结果追踪。
+
+[产品说明](doc/product.md) · [技术设计](doc/trd.md)
+
+## 核心功能
+
+- **项目与环境**：项目增删改查；每个项目固定 Test-测试、Pre-预发、Pro-生产、Res-预留四环境，通过弹窗配置服务地址、变量和加密密钥。
+- **接口管理**：项目多选与名称搜索、请求模板编辑、复制、引用保护删除、OpenAPI 3 JSON 基础导入。
+- **场景编排**：HTTP、条件判断、集合遍历、有限轮询、变量设置、等待、终止，以及 finally 清理；支持断言、响应提取、复制、删除和修改所属项目。
+- **跨项目调用**：场景可引用其他项目的接口，HTTP 请求自动使用接口项目的同编码环境。
+- **巡检 Job**：跨项目选择场景，统一执行环境，固定间隔或六段 Cron、调度预览、启停、立即执行、复制及删除。
+- **执行记录**：快照追溯、取消、历史重跑、步骤明细、脱敏请求响应、Job 名称模糊搜索、单条及批量删除。
+- **全局成员权限**：查看 / 编辑 / 项目管理员（所有项目）/ Admin，不按项目或创建人隔离资源。
+
+接口与场景保存即可使用，没有发布或业务版本概念。定义修改影响后续新运行，已创建运行保持原快照。
+
+## 技术栈与目录
+
+| 层 | 技术 |
+| --- | --- |
+| 前端 | React 19、TypeScript、Vite、Ant Design 6、TanStack Query |
+| 后端 | Java 21、Spring Boot 4.0.1、Spring Security、Spring Data JPA |
+| 数据库 | MySQL，Flyway 迁移；H2 用于开发及快速测试 |
+| 执行 | Java HttpClient、JSONPath、JSON Schema、数据库持久队列 |
+
+~~~text
+backend/       后端代码、配置、SQL 与 Java 迁移、测试
+frontend/      React 页面、组件与前端测试
+doc/           产品说明、技术设计及历史实施记录
+scripts/       开发启动、模拟服务和集成验证脚本
+compose.yml    可选的本地 MySQL 容器
+.env.example   本地配置示例
+~~~
+
+## 本地启动
+
+在项目根目录操作。环境要求参照项目构建配置：JDK 21、Node.js 22、npm；数据库可使用已有 MySQL，或下方的 MySQL 8.4 容器。
+
+### 1. 准备配置与数据库
+
+仅新环境复制配置，已有 .env 请直接编辑：
+
+~~~bash
+cp .env.example .env
+~~~
+
+填写以下配置；不要提交实际密码和密钥：
+
+| 变量 | 用途 |
+| --- | --- |
+| DB_URL | JDBC 地址，例如 jdbc:mysql://127.0.0.1:3306/apiflow?connectionTimeZone=UTC |
+| DB_USER / DB_PASSWORD | 数据库账号及密码，需有表结构迁移权限 |
+| ADMIN_USER / ADMIN_PASSWORD | 内置 Admin 账号及密码 |
+| SECRET_KEY | 至少 32 字符的随机密钥，用于环境密钥及快照解密 |
+| ALLOWED_HOSTS | 允许访问的被测主机，英文逗号分隔，填写主机名而非完整 URL |
+| PORT | 本地前后端联调填写 18080；application.yml 默认值为 8080 |
+
+在 .env 中补充 PORT=18080，使其与 frontend/vite.config.ts 的代理目标一致。示例配置未预填该端口；如使用其他端口，同步修改前端代理。
+
+在 MySQL 中创建数据库，并确保 DB_USER 可访问：
+
+~~~sql
+CREATE DATABASE IF NOT EXISTS apiflow CHARACTER SET utf8mb4;
+~~~
+
+可选：使用仓库的 MySQL 容器。在 .env 中另外设置 MYSQL_ROOT_PASSWORD 后运行：
+
+~~~bash
+docker compose up -d mysql
+~~~
+
+该容器映射到本机 3307；使用它时将 DB_URL 端口改为 3307，并保持 DB_USER=apiflow、DB_PASSWORD 与容器配置一致。compose.yml 仅启动数据库，不会同时启动前后端。
+
+### 2. 构建并启动后端
+
+~~~bash
+./mvnw -f backend/pom.xml clean package
+./scripts/dev-backend.sh
+~~~
+
+开发启动脚本会读取根目录 .env，优先运行已构建 JAR；没有 JAR 时通过 Maven 启动。修改后端代码后需重新构建并重启。直接运行 java -jar 不会自动读取 .env。
+
+mvnw 优先使用本机 Maven，否则下载并校验 Maven 3.9.11；首次构建需要访问依赖仓库。Flyway 自动迁移，Hibernate 只校验表结构。
+
+### 3. 启动前端
+
+另开终端：
+
+~~~bash
+cd frontend
+npm ci
+npm run dev
+~~~
+
+打开 [http://127.0.0.1:5173](http://127.0.0.1:5173)，使用 .env 中配置的管理员账号登录。前端将 /api/ 请求代理到后端 18080，浏览器通过同源 Session 与 CSRF 完成认证。
+
+### 快速启动与停止
+
+完成上述环境配置、后端构建和前端依赖安装后，在项目根目录执行以下命令，同时启动前后端：
+
+~~~bash
+./scripts/dev-backend.sh > /tmp/apiflow-backend.log 2>&1 & npm --prefix frontend run dev
+~~~
+
+后端在后台运行，日志写入 /tmp/apiflow-backend.log；前端在当前终端运行。访问 [http://127.0.0.1:5173](http://127.0.0.1:5173)。启动前确认服务尚未运行，避免重复启动。
+
+停止前端：在该终端按 **Ctrl + C**。后台后端需另外停止：
+
+~~~bash
+lsof -tiTCP:18080 -sTCP:LISTEN | xargs kill
+~~~
+
+若前端终端已关闭，可按端口停止前端：
+
+~~~bash
+lsof -tiTCP:5173 -sTCP:LISTEN | xargs kill
+~~~
+
+以上停止命令会关闭对应端口的监听进程；使用前确认其属于本项目。若修改了服务端口，请使用实际端口。
+
+## 首次使用
+
+1. **创建项目**，点击“配置环境”，配置 Test 的服务地址，例如 default → 被测服务的 HTTP(S) 地址；同时将其主机加入 ALLOWED_HOSTS。
+2. **创建接口**，填写服务标识、方法、路径及参数并保存。
+3. **创建场景**，选择支持环境，添加 HTTP 步骤及判断、循环、断言和变量提取。
+4. **选择环境执行**，或创建 Job 选择场景、统一环境和调度规则。
+5. **查看执行记录**，按 Job 名称、状态、触发方式和时间筛选，展开步骤查看详情。
+
+接口/场景列表支持项目多选，清空表示全部。Job 和执行记录不设置所属项目。四套环境独立配置，不会将 Test 地址自动复制到其他环境。
+
+项目变量与环境变量均可通过页面维护。常用引用：
+
+| 引用 | 含义 |
+| --- | --- |
+| ${project.name} | 项目变量中名为 name 的值 |
+| ${env.tenant} | 当前环境变量或密钥 |
+| ${run.buildId} | 运行参数 |
+| ${vars.token} | 场景设置或提取的变量 |
+| ${loop.item} / ${loop.index} | 循环项和索引 |
+| ${response.status} | 最近 HTTP 响应状态 |
+
+完整引用保留 JSON 类型，字符串插值转换为文本。data 为预留命名空间。HTTP 请求参数覆盖示例：
+
+~~~json
+{
+  "query": {"email": "tester+1@example.com"},
+  "headers": {"Accept": "application/json"}
+}
+~~~
+
+这是 HTTP 步骤的 overrides 内容，查询参数会自动编码，不需要手工拼接 URL。
+
+### 角色与删除规则
+
+| 角色 | 权限 |
+| --- | --- |
+| 查看 | 查询全部配置和报告 |
+| 编辑 | 另可维护接口、场景和 Job，执行测试及删除已结束记录 |
+| 项目管理员（所有项目） | 另可管理全部项目及环境 |
+| Admin | 另可管理成员、角色、密码及启停账号 |
+
+接口、场景、项目和 Job 的删除受引用或运行状态保护，配置使用逻辑删除。执行记录删除为永久删除，会清理关联明细；批量删除仅选择当前页已结束记录，任一记录不可删除时整批回滚。完整约定见产品文档。
+
+## 测试与验证
+
+~~~bash
+./mvnw -f backend/pom.xml test
+npm --prefix frontend test
+npm --prefix frontend run build
+~~~
+
+后端测试使用独立 H2 数据库，覆盖执行引擎、快照、调度、全局权限、资源删除、场景迁移、搜索和批量删除事务。H2 不替代真实 MySQL 的迁移及并发验证。
+
+需要端到端验证时，可在独立开发数据库和已启动后端上运行：
+
+~~~bash
+python3 scripts/smoke.py
+python3 scripts/roles-smoke.py
+~~~
+
+这两个脚本会写入数据：
+
+- smoke.py 默认连接 18080，启动本地 19092/19093 模拟服务，创建项目、账号、接口、场景、Job 和运行，结束时暂停创建的 Job，保留验证数据。需授权 localhost、127.0.0.1，并确保模拟端口空闲。
+- roles-smoke.py 验证四角色、已有会话降级和禁用，会创建临时账号与空项目，结束时禁用账号、删除项目。支持 API_BASE；自定义管理员用户名时需核对脚本登录配置。
+
+不要将集成脚本当作只读检查。更完整的协议、限制和验证边界见技术文档。
+
+## 部署与维护
+
+- 前后端分别提供 Dockerfile；前端 nginx 将 /api/ 转发至 backend:8080，部署时需建立对应网络及服务名。
+- 生产采用 HTTPS 同源反向代理，设置 SERVER_SERVLET_SESSION_COOKIE_SECURE=true，并管理 Session Cookie、数据库备份和出站访问范围。
+- HTTP 目标需精确匹配部署级 ALLOWED_HOSTS，不跟随重定向。应用层校验不能替代出站网络策略。
+- 当前单进程最多并发执行 4 条运行，每条运行内场景串行；同一 Job 不重叠，已有活跃运行时新触发记为跳过。暂停不取消当前运行。
+- 默认每小时分批清理：正文保留 30 天，已结束运行及明细保留 180 天；当前不提供项目级配置界面。
+- SECRET_KEY 用于已有环境和历史快照解密，不能直接替换而不迁移密文；当前无版本化轮换界面。
+- 当前最新迁移为 V14。历史 V11 包含当时已授权的开发数据重置，旧库升级前需核对迁移状态并备份；不要将它当作日常清理命令。
+
+OpenAPI 复杂引用与合并、数据集导入、通知、公共子场景、拖拽画布、单 Job 场景并发配置等属于后续规划。容量及生产多实例表现需专项验证。
+
+## 常见问题
+
+| 问题 | 排查方向 |
+| --- | --- |
+| 前端 API 无法连接 | 确认后端启动、PORT 和 Vite 代理端口一致；代理规则保持 ^/api/，避免拦截 /apis 页面 |
+| 登录失败或写请求被拒绝 | 核对账号密码及启用状态；自定义客户端应维护 Session Cookie、获取 CSRF 并在登录后刷新 token |
+| 目标主机未授权 | 将实际主机加入 ALLOWED_HOSTS 并重启后端，不要填写协议、路径或端口 |
+| 环境未配置服务地址 | 检查接口 service 与该项目所选环境 services 的键一致；跨项目请求检查接口项目的同编码环境 |
+| 执行时缺少变量 | 检查变量命名空间、执行环境、运行参数以及提取步骤是否先执行 |
+| 删除被引用或运行中资源失败 | 先解除场景/Job 引用，或取消并等待运行结束；不会自动破坏关联配置 |
+| 密钥无法解密 | 核对部署 SECRET_KEY 是否改变，使用原密钥或完成密文迁移 |

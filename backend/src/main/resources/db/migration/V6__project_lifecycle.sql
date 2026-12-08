@@ -1,0 +1,2 @@
+ALTER TABLE definition ADD COLUMN deleted BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE inspection_job ADD COLUMN owner_username VARCHAR(255);

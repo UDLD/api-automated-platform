@@ -1,0 +1,7 @@
+CREATE TABLE definition (id BIGINT AUTO_INCREMENT PRIMARY KEY, project_id BIGINT, kind VARCHAR(255) NOT NULL, name VARCHAR(255) NOT NULL, document LONGTEXT NOT NULL, created_at DATETIME(6), version BIGINT);
+CREATE INDEX ix_definition_project ON definition(project_id,kind,id);
+CREATE TABLE inspection_job (id BIGINT AUTO_INCREMENT PRIMARY KEY, project_id BIGINT, name VARCHAR(255), environment_id BIGINT, scenario_ids LONGTEXT, schedule_type VARCHAR(255), cron_expression VARCHAR(255), interval_seconds INT, zone_id VARCHAR(255), enabled BOOLEAN NOT NULL, next_fire_at DATETIME(6), active_run_id BIGINT, timeout_seconds INT NOT NULL, fail_fast BOOLEAN NOT NULL, version BIGINT);
+CREATE INDEX ix_job_due ON inspection_job(enabled,next_fire_at);
+CREATE TABLE job_run (id BIGINT AUTO_INCREMENT PRIMARY KEY, project_id BIGINT, job_id BIGINT, name VARCHAR(255), trigger_type VARCHAR(255), scheduled_at DATETIME(6), idempotency_key VARCHAR(255), status VARCHAR(255), created_at DATETIME(6), started_at DATETIME(6), finished_at DATETIME(6), heartbeat_at DATETIME(6), cancel_requested BOOLEAN NOT NULL, total_count INT NOT NULL, passed_count INT NOT NULL, failed_count INT NOT NULL, skipped_count INT NOT NULL, timeout_seconds INT NOT NULL, snapshot LONGTEXT, result LONGTEXT, error_summary VARCHAR(255), version BIGINT, UNIQUE(job_id,scheduled_at), UNIQUE(project_id,idempotency_key));
+CREATE INDEX ix_run_project ON job_run(project_id,created_at,id);
+CREATE INDEX ix_run_queue ON job_run(status,heartbeat_at,id);
