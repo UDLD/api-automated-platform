@@ -271,13 +271,14 @@ frontend/src/main.tsx 的 nav 数组统一维护排序与图标，渲染时仅�
 
 | 顺序 | 页面 | 路由 | 图标 |
 | --- | --- | --- | --- |
-| 1 | 项目管理 | /projects | DeploymentUnitOutlined |
-| 2 | 接口管理 | /apis | ApiOutlined |
-| 3 | 接口用例 | /simple-cases | ExperimentOutlined |
-| 4 | 场景用例 | /scenarios | ApartmentOutlined |
-| 5 | 巡检 Job | /inspection-jobs | ClockCircleOutlined |
-| 6 | 执行记录 | /runs | HistoryOutlined |
-| 7 | 成员管理 | /members | TeamOutlined |
+| 1 | 数据大盘 | /dashboard | BarChartOutlined |
+| 2 | 项目管理 | /projects | DeploymentUnitOutlined |
+| 3 | 接口管理 | /apis | ApiOutlined |
+| 4 | 接口用例 | /simple-cases | ExperimentOutlined |
+| 5 | 场景用例 | /scenarios | ApartmentOutlined |
+| 6 | 巡检 Job | /inspection-jobs | ClockCircleOutlined |
+| 7 | 执行记录 | /runs | HistoryOutlined |
+| 8 | 成员管理 | /members | TeamOutlined |
 
 图标均不重复；成员入口仅 ADMIN 可见，直接访问成员 API 仍由后端校验权限。Workspace 管理 sidebarCollapsed，使用 localStorage 键 apiflow.sidebar.collapsed 保存状态；shell.sidebar-collapsed 将侧栏固定为 72px 并同步调整 main 宽度。收起后图标链接保留 aria-label，Tooltip 显示入口名称，折叠按钮提供 aria-expanded。
 
@@ -350,3 +351,16 @@ npm --prefix frontend run build
 scripts/smoke.py 会创建测试项目、账号、场景、Job 及运行，并调用本地模拟服务；scripts/roles-smoke.py 会创建并禁用角色验证账号。它们不是纯只读检查，不应在未知数据环境直接运行。
 
 后续规划：模块拆分、强类型契约生成、复杂 OpenAPI、数据驱动、通知、分布式执行节点、可配置并发与保留策略、密钥版本化、趋势分析及专项压测。
+
+
+### 数据大盘实现
+
+DashboardPage 路由 /dashboard，DashboardController 提供只读 GET /api/v1/dashboard，调用 access.requireRead，所有有效全局角色均可访问。无新增依赖或数据库迁移。
+
+参数：caseType（SIMPLE_CASE/SCENARIO，可空）、creator（创建人精确匹配）、from/to（用例创建时间 ISO 8601，下限包含、上限不包含）、status、search（用例名子串）、page（0 起）、pageSize（1–100，默认 20）。前端日期范围转换为浏览器时区当天开始至结束日期次日开始。类型或状态非法、时间格式错误、时间逆序及分页非法返回 400。
+
+返回 metrics、creators、people、items、total、updatedAt。metrics 中 projects/apis/allCases 为全局未删除资产，其余数量和 successRate 应用类型/创建人/创建日期范围。people 同一范围按创建人聚合，历史空创建人归为“未记录”。status/search 只过滤分页 items。前端初始 status 为 FAILED，进入大盘默认展示失败用例；清除状态或清空筛选后查询全部。清单失败优先，同状态按用例 ID 倒序。
+
+通过 JdbcTemplate 读取 definition 与 scenario_run/job_run，ROW_NUMBER 按用例 ID 分区，按运行 created_at、运行 ID、明细 ID 倒序取最近一个已结束运行中的已结束用例结果。包含 hiddenFromHistory 手动验证，排除 QUEUED/RUNNING，未关联到结果时为 UNEXECUTED；删除的定义不参与统计。成功率按 PASSED/(PASSED+FAILED)，四舍五入到 1 位小数，无分母返回 null。删除历史报告后按剩余结果重算，不额外维护统计快照。
+
+接口只查询元数据和错误摘要，不读取环境密钥、请求正文或步骤 payload。当前从数据库取得每个有效用例的一行结果，在服务内筛选聚合及分页，查询避免逐用例请求；超大规模部署需根据容量验证进一步下推聚合和分页。前端每 30 秒轮询，手动刷新仅触发大盘查询。结果跳转 /runs/{id}/flow?caseId={caseId}，流程页据此初始化选中用例。

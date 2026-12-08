@@ -1281,3 +1281,17 @@ main {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+.dashboard-page { display:grid; gap:22px; }
+.dashboard-heading,.dashboard-list-heading { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; }
+.dashboard-heading h1 { margin:0; font-size:28px; }.dashboard-heading p { margin:8px 0 0; color:#65758a; }
+.dashboard-assets { display:grid; grid-template-columns:repeat(3,1fr); background:#fff; border:1px solid #dce3ec; border-radius:10px; }
+.dashboard-assets>div { padding:22px 28px; display:flex; justify-content:space-between; align-items:center; border-right:1px solid #e5eaf0; }.dashboard-assets>div:last-child { border:0; }.dashboard-assets span { color:#52647a; }.dashboard-assets strong { font-size:34px; font-weight:650; }
+.dashboard-filters { display:flex; gap:12px; align-items:center; flex-wrap:wrap; }.dashboard-filters>.ant-select { min-width:170px; }
+.dashboard-health { display:grid; grid-template-columns:320px 1fr; gap:24px; background:#fff; border:1px solid #dce3ec; border-radius:10px; padding:26px; }
+.dashboard-page h2 { margin:0 0 20px; font-size:18px; font-weight:600; }.dashboard-rate { text-align:center; border-right:1px solid #e5eaf0; padding-right:24px; }.dashboard-rate p { margin-top:20px; font-size:12px; }.dashboard-rate>.muted { font-size:12px; }
+.dashboard-breakdown h2 b { margin-left:12px; font-size:25px; }.dashboard-kind { display:flex; gap:36px; margin-bottom:24px; color:#52647a; }.dashboard-kind strong { margin-left:12px; font-size:20px; color:#203247; }
+.dashboard-status { display:grid; grid-template-columns:repeat(3,1fr); gap:18px; }.dashboard-status button { background:#f6f8fb; border:1px solid #e2e8ef; border-radius:6px; text-align:left; padding:14px 18px; cursor:pointer; }.dashboard-status button:hover { border-color:#6699d9; }.dashboard-status strong { display:block; font-size:30px; margin:5px 0; }.dashboard-status small { color:#65758a; }.dashboard-status-PASSED strong { color:#16836c; }.dashboard-status-FAILED strong { color:#c33d46; }
+.dashboard-section { background:#fff; border:1px solid #dce3ec; border-radius:10px; padding:24px; }.dashboard-section h2 span { font-size:12px; font-weight:400; color:#65758a; margin-left:12px; }.dashboard-person-bar { display:flex; align-items:center; gap:14px; max-width:340px; }.dashboard-person-bar strong { min-width:28px; }.dashboard-list-heading .ant-select { min-width:150px; }.dashboard-list-heading { margin-bottom:16px; }.dashboard-list-heading h2 { margin:0; }
+@media(max-width:1000px) { .dashboard-health { grid-template-columns:1fr; }.dashboard-rate { border-right:0; border-bottom:1px solid #e5eaf0; padding:0 0 24px; }.dashboard-assets>div { padding:14px; }.dashboard-assets strong { font-size:26px; } }
+@media(max-width:600px) { .dashboard-assets>div { flex-direction:column; gap:8px; }.dashboard-status { gap:6px; }.dashboard-status button { padding:10px; }.dashboard-section,.dashboard-health { padding:16px; } }
