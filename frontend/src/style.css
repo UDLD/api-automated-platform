@@ -1295,3 +1295,9 @@ main {
 .dashboard-section { background:#fff; border:1px solid #dce3ec; border-radius:10px; padding:24px; }.dashboard-section h2 span { font-size:12px; font-weight:400; color:#65758a; margin-left:12px; }.dashboard-person-bar { display:flex; align-items:center; gap:14px; max-width:340px; }.dashboard-person-bar strong { min-width:28px; }.dashboard-list-heading .ant-select { min-width:150px; }.dashboard-list-heading { margin-bottom:16px; }.dashboard-list-heading h2 { margin:0; }
 @media(max-width:1000px) { .dashboard-health { grid-template-columns:1fr; }.dashboard-rate { border-right:0; border-bottom:1px solid #e5eaf0; padding:0 0 24px; }.dashboard-assets>div { padding:14px; }.dashboard-assets strong { font-size:26px; } }
 @media(max-width:600px) { .dashboard-assets>div { flex-direction:column; gap:8px; }.dashboard-status { gap:6px; }.dashboard-status button { padding:10px; }.dashboard-section,.dashboard-health { padding:16px; } }
+
+.execution-case-overview { background:#fff; border:1px solid #dce3ec; border-radius:10px; padding:20px; }
+.execution-case-overview-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:12px; }
+.execution-case-overview-heading h2,.execution-current-case { margin:0; font-size:18px; }
+.execution-case-overview .execution-case-selected>td { background:#edf4ff; }
+.execution-case-overview p { margin-bottom:0; }

@@ -6,7 +6,6 @@ import {
   Alert,
   Button,
   Empty,
-  Select,
   Space,
   Spin,
   Switch,
@@ -30,6 +29,7 @@ export function ExecutionFlowPage({
   const navigate = useNavigate(),
     { message } = App.useApp();
   const [params] = useSearchParams();
+  const requestedCaseId = Number(params.get("caseId")) || undefined;
   const run = useQuery<Doc>({
     queryKey: ["execution-flow-run", runId],
     queryFn: () => api(`/runs/${runId}`),
@@ -48,12 +48,19 @@ export function ExecutionFlowPage({
     [follow, setFollow] = useState(true),
     [busy, setBusy] = useState(false);
   const cases: Doc[] = flow.data?.cases || [];
+  useEffect(() => {
+    if (cases.length > 1 && !requestedCaseId)
+      navigate(`/runs/${runId}/cases`, { replace: true });
+  }, [flow.dataUpdatedAt, requestedCaseId, runId, navigate]);
   const blueprint = cases.find((item) => item.id === caseId) || cases[0];
   const result = run.data?.results?.find(
     (item: Doc) => String(item.id) === String(blueprint?.id),
   );
   const records: Doc[] = result?.steps || [];
   const active = ["QUEUED", "RUNNING"].includes(run.data?.status);
+  const caseActive =
+    active && (!result || ["QUEUED", "RUNNING"].includes(result.status));
+  const displayedStatus = result?.status || (active ? "PENDING" : "NOT_RUN");
   const states = executionStates(records, run.data?.status || "QUEUED");
   const document = blueprint?.document || {};
   const all = stepLocations(document.steps || []).concat(
@@ -63,7 +70,7 @@ export function ExecutionFlowPage({
   const leaf = active ? currentStep(records) : undefined;
   useEffect(() => {
     if (!cases.length) return;
-    if (follow && active) {
+    if (follow && active && !requestedCaseId) {
       const runningCase = run.data?.results?.find(
         (item: Doc) => item.status === "RUNNING",
       );
@@ -76,7 +83,17 @@ export function ExecutionFlowPage({
         return;
       }
     }
-    if (!caseId) setCaseId(blueprint.id);
+    if (!caseId) {
+      const failedCase =
+        !active &&
+        run.data?.results?.find(
+          (item: Doc) =>
+            item.status === "FAILED" &&
+            cases.some((c) => String(c.id) === String(item.id)),
+        );
+      setCaseId(failedCase ? Number(failedCase.id) : blueprint.id);
+      return;
+    }
     if (follow) {
       const target = active
         ? currentStep(records)
@@ -133,31 +150,51 @@ export function ExecutionFlowPage({
   if (run.isLoading || flow.isLoading) return <Spin />;
   if (run.error || flow.error)
     return <Alert type="error" title={(run.error || flow.error)?.message} />;
+  if (cases.length > 1 && !requestedCaseId) return <Spin />;
   return (
     <div className="execution-flow-page">
       <div className="execution-page-heading">
         <div>
-          <h1>{run.data?.name || "执行结果"}</h1>
+          <h1>{blueprint?.name || run.data?.name || "执行结果"}</h1>
           <Space>
             <Tag
               color={
-                run.data?.status === "PASSED"
+                displayedStatus === "PASSED"
                   ? "success"
-                  : run.data?.status === "FAILED"
+                  : displayedStatus === "FAILED"
                     ? "error"
-                    : active
+                    : displayedStatus === "RUNNING"
                       ? "processing"
                       : "default"
               }
             >
-              {labels[run.data?.status] || run.data?.status}
+              {executionLabels[displayedStatus] ||
+                labels[displayedStatus] ||
+                displayedStatus}
             </Tag>
             <span className="muted">运行 #{runId}</span>
+            {cases.length > 1 && (
+              <span className="muted">所属运行：{run.data?.name}</span>
+            )}
             <Tag>{environmentLabel(run.data?.environmentCode)}</Tag>
           </Space>
         </div>
         <Space wrap>
+          {cases.length > 1 && (
+            <Button onClick={() => navigate(`/runs/${runId}/cases`)}>
+              用例结果列表
+            </Button>
+          )}
           <Button onClick={() => navigate("/runs")}>执行记录</Button>
+          {blueprint?.kind === "SIMPLE_CASE" && (
+            <Button
+              href={`/simple-cases/${blueprint.id}/edit`}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              编辑用例
+            </Button>
+          )}
           {blueprint?.kind === "SCENARIO" && (
             <Button
               href={`/scenarios/${blueprint.id}/edit`}
@@ -169,17 +206,20 @@ export function ExecutionFlowPage({
           )}
           {active && canEdit ? (
             <Button danger loading={busy} onClick={stop}>
-              停止运行
+              {cases.length > 1 ? "停止整次运行" : "停止运行"}
             </Button>
           ) : (
             canEdit && (
               <Button loading={busy} onClick={rerun}>
-                按快照重新执行
+                {cases.length > 1 ? "按快照重新执行全部用例" : "按快照重新执行"}
               </Button>
             )
           )}
         </Space>
       </div>
+      {blueprint && (
+        <h2 className="execution-current-case">当前用例：{blueprint.name}</h2>
+      )}
       <div className="execution-metrics">
         <div>
           <span>已执行节点</span>
@@ -192,7 +232,7 @@ export function ExecutionFlowPage({
           <strong>
             {leaf
               ? all.find((item) => item.step.id === leaf)?.step.name || leaf
-              : active
+              : caseActive
                 ? "等待执行"
                 : "执行结束"}
           </strong>
@@ -202,7 +242,7 @@ export function ExecutionFlowPage({
           <strong>{failures}</strong>
         </div>
         <div>
-          <span>{active ? "待执行节点" : "未执行节点"}</span>
+          <span>{caseActive ? "待执行节点" : "未执行节点"}</span>
           <strong>{waiting}</strong>
         </div>
       </div>
@@ -211,18 +251,6 @@ export function ExecutionFlowPage({
       )}
       {result?.error && <Alert type="error" showIcon title={result.error} />}
       <div className="execution-flow-toolbar">
-        <Select
-          aria-label="选择执行用例"
-          style={{ minWidth: 240, maxWidth: 420 }}
-          value={blueprint?.id}
-          options={cases.map((item) => ({ value: item.id, label: item.name }))}
-          onChange={(value) => {
-            setCaseId(value);
-            setFollow(false);
-            setSelected(undefined);
-            setArea("steps");
-          }}
-        />
         <Tabs
           activeKey={area}
           onChange={(value) => {

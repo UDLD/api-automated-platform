@@ -70,6 +70,7 @@ import { MembersPage, roleLabels } from "./MembersPage";
 import { SingleCaseEditor } from "./SingleCaseEditor";
 import { SingleCasePage } from "./SingleCasePage";
 import { ScenarioPage } from "./ScenarioPage";
+import { ExecutionCasesPage } from "./ExecutionCasesPage";
 import { ExecutionFlowPage } from "./ExecutionFlowPage";
 import "./style.css";
 const client = new QueryClient({
@@ -303,7 +304,8 @@ function Workspace() {
     /^\/scenarios\/(new|[0-9]+\/edit)\/?$/.test(location.pathname);
   const scenarioEditorId = Number(location.pathname.split("/")[2]) || undefined;
   const executionView =
-    section === "runs" && /^\/runs\/[0-9]+\/flow\/?$/.test(location.pathname);
+    section === "runs" &&
+    /^\/runs\/[0-9]+\/(flow|cases)\/?$/.test(location.pathname);
   const executionRunId = Number(location.pathname.split("/")[2]);
 
   const definitionSection = sectionIsDefinition(section);
@@ -766,6 +768,9 @@ function Workspace() {
               error={projects.error}
               canManage={canManage}
             />
+          ) : executionView &&
+            location.pathname.replace(/\/$/, "").endsWith("/cases") ? (
+            <ExecutionCasesPage key={executionRunId} runId={executionRunId} />
           ) : executionView ? (
             <ExecutionFlowPage
               key={executionRunId}
@@ -1101,7 +1106,7 @@ function Workspace() {
                                     type="link"
                                     onClick={() =>
                                       window.open(
-                                        `/runs/${r.id}/flow`,
+                                        `/runs/${r.id}/cases`,
                                         "_blank",
                                         "noopener,noreferrer",
                                       )
@@ -1149,7 +1154,7 @@ function Workspace() {
                                       type="link"
                                       onClick={() =>
                                         window.open(
-                                          `/runs/${r.id}/flow`,
+                                          `/runs/${r.id}/cases`,
                                           "_blank",
                                           "noopener,noreferrer",
                                         )
