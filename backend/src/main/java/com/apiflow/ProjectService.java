@@ -49,7 +49,7 @@ public class ProjectService {
     definitions
       .findByProjectIdAndKindOrderByIdDesc(id, "ENVIRONMENT")
       .forEach(d -> envIds.add(d.id));
-    for (String kind : List.of("SCENARIO"))
+    for (String kind : List.of("SCENARIO", "SIMPLE_CASE"))
       for (Definition scene : definitions.findByKindOrderByIdDesc(kind)) {
         if (scene.deleted || id.equals(scene.projectId)) continue;
         Catalog.visitHttp(Json.map(scene.document), step -> {
@@ -62,9 +62,10 @@ public class ProjectService {
         });
       }
     Set<Long> sceneIds = new HashSet<>();
-    definitions
-      .findByProjectIdAndKindOrderByIdDesc(id, "SCENARIO")
-      .forEach(d -> sceneIds.add(d.id));
+    for (String kind : List.of("SCENARIO", "SIMPLE_CASE"))
+      definitions
+        .findByProjectIdAndKindOrderByIdDesc(id, kind)
+        .forEach(d -> sceneIds.add(d.id));
     for (InspectionJob j : jobs.findAll())
       if (
         !j.deleted &&
@@ -82,7 +83,17 @@ public class ProjectService {
   @Transactional
   public void deleteScenario(Long projectId, Long id) {
     access.requireEdit();
-    Definition scene = catalog.owned(id, projectId, "SCENARIO");
+    deleteCase(projectId, id, "SCENARIO");
+  }
+
+  @Transactional
+  public void deleteSimpleCase(Long projectId, Long id) {
+    access.requireEdit();
+    deleteCase(projectId, id, "SIMPLE_CASE");
+  }
+
+  private void deleteCase(Long projectId, Long id, String kind) {
+    Definition scene = catalog.owned(id, projectId, kind);
     for (InspectionJob job : jobs.findAll()) {
       if (
         !job.deleted &&
@@ -91,9 +102,9 @@ public class ProjectService {
           .anyMatch(value -> id.toString().equals(value.toString()))
       ) {
         throw new IllegalArgumentException(
-          "场景被巡检 Job“" +
+          "用例被巡检 Job“" +
             job.name +
-            "”引用，请先从 Job 中移除该场景或删除 Job"
+            "”引用，请先从 Job 中移除该用例或删除 Job"
         );
       }
     }
@@ -108,7 +119,7 @@ public class ProjectService {
           )
       );
     if (running) throw new IllegalArgumentException(
-      "场景仍有排队或执行中的任务，请先停止并等待运行结束"
+      "用例仍有排队或执行中的任务，请先停止并等待运行结束"
     );
     scene.deleted = true;
     scene.updatedBy = access.username();
@@ -121,12 +132,13 @@ public class ProjectService {
   public void deleteApi(Long projectId, Long id) {
     access.requireEdit();
     Definition api = catalog.owned(id, projectId, "API");
-    for (Definition scene : definitions.findByKindOrderByIdDesc("SCENARIO")) {
+    for (Definition scene : definitions.findAll()) {
+      if (!Catalog.isCaseKind(scene.kind)) continue;
       if (scene.deleted) continue;
       Catalog.visitHttp(Json.map(scene.document), step -> {
         if (id.toString().equals(Json.str(step.get("apiId")))) {
           throw new IllegalArgumentException(
-            "接口被场景“" + scene.name + "”引用，请先移除该引用或删除场景"
+            "接口被用例“" + scene.name + "”引用，请先移除该引用或删除用例"
           );
         }
       });

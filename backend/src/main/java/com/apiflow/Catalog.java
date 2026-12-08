@@ -17,6 +17,34 @@ public class Catalog {
     access = a;
   }
 
+  public static boolean isCaseKind(String kind) {
+    return Set.of("SCENARIO", "SIMPLE_CASE").contains(kind);
+  }
+
+  static void validateSingleCase(Map<String, Object> doc) {
+    List<Object> steps = Json.arr(doc.get("steps"));
+    if (steps.size() != 1) throw new IllegalArgumentException(
+      "接口用例必须且只能包含一个 HTTP 请求"
+    );
+    Map<String, Object> step = Json.obj(steps.getFirst());
+    if (
+      !"HTTP".equals(step.get("type")) ||
+      Boolean.FALSE.equals(step.get("enabled"))
+    ) throw new IllegalArgumentException("接口用例必须为启用的 HTTP 请求");
+    for (String field : List.of("then", "else", "children"))
+      if (step.containsKey(field)) throw new IllegalArgumentException(
+        "接口用例不支持嵌套步骤"
+      );
+    if (
+      doc.containsKey("finally") &&
+      (!(doc.get("finally") instanceof List<?>) ||
+        !Json.arr(doc.get("finally")).isEmpty())
+    ) throw new IllegalArgumentException("接口用例不支持清理步骤");
+    if (
+      step.containsKey("onFailure") && !"STOP".equals(step.get("onFailure"))
+    ) throw new IllegalArgumentException("接口用例请求失败后停止");
+  }
+
   public Definition get(Long id) {
     return definitions
       .findById(id)
@@ -73,6 +101,43 @@ public class Catalog {
       .toList();
   }
 
+  public List<Map<String, Object>> searchSimpleCases(
+    Set<Long> projects,
+    String query
+  ) {
+    String search = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+    Map<String, Map<String, Object>> apis = new HashMap<>();
+    for (Map<String, Object> api : listAllApis(null))
+      apis.put(api.get("id").toString(), api);
+    return listAcrossProjects("SIMPLE_CASE", projects)
+      .stream()
+      .filter(testCase -> {
+        if (
+          search.isEmpty() ||
+          Json.str(testCase.get("name"))
+            .toLowerCase(Locale.ROOT)
+            .contains(search)
+        ) return true;
+        List<Object> steps = Json.arr(
+          Json.obj(testCase.get("document")).get("steps")
+        );
+        if (steps.isEmpty()) return false;
+        Map<String, Object> api = apis.get(
+          Json.str(Json.obj(steps.getFirst()).get("apiId"))
+        );
+        return (
+          api != null &&
+          (Json.str(api.get("name"))
+            .toLowerCase(Locale.ROOT)
+            .contains(search) ||
+            Json.str(Json.obj(api.get("document")).get("path"))
+              .toLowerCase(Locale.ROOT)
+              .contains(search))
+        );
+      })
+      .toList();
+  }
+
   public List<Map<String, Object>> listAllApis(Long project) {
     return (
       project == null
@@ -102,7 +167,9 @@ public class Catalog {
     out.put("updatedBy", d.updatedBy);
     out.put("updatedAt", d.updatedAt == null ? null : d.updatedAt.toString());
     out.put(
-      Set.of("API", "SCENARIO").contains(d.kind) ? "revision" : "version",
+      Set.of("API", "SCENARIO", "SIMPLE_CASE").contains(d.kind)
+        ? "revision"
+        : "version",
       d.version
     );
     Map<String, Object> doc = Json.map(d.document);
@@ -124,7 +191,13 @@ public class Catalog {
     Map<String, Object> input
   ) {
     if (
-      !Set.of("PROJECT", "ENVIRONMENT", "API", "SCENARIO").contains(kind)
+      !Set.of(
+        "PROJECT",
+        "ENVIRONMENT",
+        "API",
+        "SCENARIO",
+        "SIMPLE_CASE"
+      ).contains(kind)
     ) throw new IllegalArgumentException("不支持的资源类型");
     if (!kind.equals("PROJECT")) {
       Definition p = get(project);
@@ -225,7 +298,18 @@ public class Catalog {
         !Json.str(doc.get("path")).startsWith("/")
       ) throw new IllegalArgumentException("接口路径需以 / 开头");
     }
-    if (kind.equals("SCENARIO")) {
+    if (isCaseKind(kind)) {
+      CaseVariables.validate(doc);
+      if (kind.equals("SIMPLE_CASE")) {
+        access.requireEdit();
+        validateSingleCase(doc);
+        Map<String, Object> request = Json.obj(
+          Json.arr(doc.get("steps")).getFirst()
+        );
+        Definition api = apiForStep(request);
+        targetProject = api.projectId;
+        request.put("projectId", api.projectId);
+      }
       doc.put(
         "supportedEnvironments",
         EnvironmentCode.supported(
@@ -397,7 +481,13 @@ public class Catalog {
   }
 
   public Map<String, Object> scenarioSnapshot(Long id, Long project) {
-    Definition scene = owned(id, project, "SCENARIO");
+    Definition scene = get(id);
+    if (
+      !isCaseKind(scene.kind) || !Objects.equals(scene.projectId, project)
+    ) throw new IllegalArgumentException("用例类型或项目不匹配");
+    if (scene.kind.equals("SIMPLE_CASE")) validateSingleCase(
+      Json.map(scene.document)
+    );
     ScenarioValidator.validate(Json.map(scene.document));
     return new LinkedHashMap<>(view(scene));
   }

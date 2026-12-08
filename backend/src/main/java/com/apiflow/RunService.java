@@ -99,17 +99,17 @@ public class RunService {
     j.environmentId = null;
     List<Object> ids = Json.arr(in.get("scenarioIds"));
     if (ids.isEmpty() || ids.size() > 100) throw new IllegalArgumentException(
-      "请选择 1~100 个场景"
+      "请选择 1~100 个用例"
     );
     Set<Long> distinct = new HashSet<>();
     for (Object v : ids) {
       long sid = Long.parseLong(v.toString());
       if (!distinct.add(sid)) throw new IllegalArgumentException(
-        "不能重复选择场景"
+        "不能重复选择用例"
       );
       Definition scene = catalog.get(sid);
-      if (!scene.kind.equals("SCENARIO")) throw new IllegalArgumentException(
-        "请选择场景"
+      if (!Catalog.isCaseKind(scene.kind)) throw new IllegalArgumentException(
+        "请选择用例"
       );
       access.checkExecuteAs(scene.projectId, access.username());
       catalog.requireSupported(scene, j.environmentCode);
@@ -294,8 +294,8 @@ public class RunService {
     for (Object value : ids) {
       Long sid = Long.valueOf(value.toString());
       Definition scene = catalog.get(sid);
-      if (!scene.kind.equals("SCENARIO")) throw new IllegalArgumentException(
-        "场景不存在"
+      if (!Catalog.isCaseKind(scene.kind)) throw new IllegalArgumentException(
+        "用例不存在"
       );
       access.checkExecuteAs(scene.projectId, actor);
       projects.add(scene.projectId);
@@ -341,8 +341,8 @@ public class RunService {
   @Transactional
   public Run manual(Long scenario, Map<String, Object> in) {
     Definition d = catalog.get(scenario);
-    if (!d.kind.equals("SCENARIO")) throw new IllegalArgumentException(
-      "请选择场景"
+    if (!Catalog.isCaseKind(d.kind)) throw new IllegalArgumentException(
+      "请选择用例"
     );
     Run r = createGlobal(
       List.of(scenario),
@@ -350,6 +350,7 @@ public class RunService {
       Json.obj(in.get("params")),
       access.username()
     );
+    r.hiddenFromHistory = d.kind.equals("SIMPLE_CASE");
     r.name = d.name;
     r.triggerType = "MANUAL";
     return runs.saveAndFlush(r);
@@ -390,6 +391,7 @@ public class RunService {
     r.ownerUsername = access.username();
     r.environmentCode = old.environmentCode;
     r.name = old.name;
+    r.hiddenFromHistory = old.hiddenFromHistory;
     r.snapshot = old.snapshot;
     r.totalCount = old.totalCount;
     r.timeoutSeconds = old.timeoutSeconds;
