@@ -20,6 +20,9 @@ public class Run {
   @com.fasterxml.jackson.annotation.JsonIgnore
   public Long projectId;
 
+  @Column(nullable = false)
+  public boolean hiddenFromHistory;
+
   public String ownerUsername;
   public String environmentCode;
   public Long jobId;

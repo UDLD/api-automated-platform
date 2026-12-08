@@ -16,4 +16,13 @@ public interface StepResults extends JpaRepository<StepResult, Long> {
   void deleteForRun(
     @org.springframework.data.repository.query.Param("runId") Long runId
   );
+
+  @org.springframework.data.jpa.repository.Modifying
+  @org.springframework.data.jpa.repository.Query(
+    "update StepResult st set st.status=:status where st.status='RUNNING' and st.scenarioRunId in (select sr.id from ScenarioResult sr where sr.runId=:runId)"
+  )
+  void finishOpenSteps(
+    @org.springframework.data.repository.query.Param("runId") Long runId,
+    @org.springframework.data.repository.query.Param("status") String status
+  );
 }

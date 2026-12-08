@@ -44,10 +44,10 @@ React Web ──同源 /api/v1── Spring Boot
 
 | 表 | 当前用途与主要字段 |
 | --- | --- |
-| definition | kind=PROJECT / API / SCENARIO / ENVIRONMENT；project_id、name、document、deleted、environment_code、创建/更新信息、version |
+| definition | kind=PROJECT / API / SCENARIO / SIMPLE_CASE / ENVIRONMENT；project_id、name、document、deleted、environment_code、创建/更新信息、version |
 | platform_account | username、password_hash、role、enabled、version；不关联项目 |
 | inspection_job | scenario_ids、environment_code、params_json、schedule_type、interval_seconds、cron_expression、zone_id、next_fire_at、active_run_id、enabled、deleted、timeout_seconds、fail_fast、version、维护信息 |
-| job_run | job_id、name、trigger_type、scheduled_at、idempotency_key、environment_code、status、snapshot、result、统计、时间、heartbeat_at、cancel_requested、version |
+| job_run | hidden_from_history、job_id、name、trigger_type、scheduled_at、idempotency_key、environment_code、status、snapshot、result、统计、时间、heartbeat_at、cancel_requested、version |
 | scenario_run | run_id、scenario_version_id、name、status、error_summary；历史列名 scenario_version_id 当前存场景 ID |
 | step_run | scenario_run_id、step_key、parent_key、step_id、iteration、status、duration_ms、detail |
 | execution_payload | step_run_id、document，保存请求响应、提取及断言正文 |
@@ -90,6 +90,10 @@ EnvironmentCode 固定为 Test / Pre / Pro / Res。新项目初始化四套空�
 保存时由服务端生成 createdBy、createdAt、updatedBy、updatedAt，客户端输入不能伪造这些字段。修改保留创建信息；Job 启停记录更新信息，调度不更新维护信息。历史缺失值允许为空。前端列表只显示创建人和创建时间。
 
 复制由前端深拷贝定义或提取 Job 配置白名单，再调用新建 API，无独立复制端点。场景/接口在原项目创建副本；Job 副本 enabled=false，不携带运行信息。界面在创建前允许修改副本内容。
+
+接口用例使用 definition.kind=SIMPLE_CASE，无需新增表或迁移。document 沿用执行协议：supportedEnvironments 加 steps，steps 必须且只能有一个启用的 HTTP 步骤，禁止 then/else/children、非空 finally 及继续失败策略。编辑表单直接配置该请求，不开放步骤编排，不单独选择用例所属项目。保存及生成快照时均校验限制，接口与用例列表相互独立。
+
+Catalog.isCaseKind 统一识别 SCENARIO / SIMPLE_CASE。Job 的 scenarioIds 为兼容字段名，当前可包含两类 definition ID，顺序执行、环境校验和快照逻辑共用。snapshot.scenarios 中的 kind 标识类型，Worker 和 ReportStore 复用单 HTTP 步骤执行及报告流程。项目/接口/用例删除同时检查两类引用，接口用例不接受手工归属迁移，保存时由 apiId 解析实际接口项目并自动设置 definition.project_id 和 HTTP 步骤 projectId；切换接口可因此自动迁移同一用例。
 
 ### 4.3 场景所属项目迁移
 
@@ -155,6 +159,12 @@ PUT /projects/{原项目}/scenarios/{id} 的可选 body.projectId 表示目标�
 
 HTTP overrides 对 headers/query 等对象按键合并，非对象值直接替换。提取先于断言；支持 source=STATUS / DURATION / HEADER / COOKIE / BODY，BODY 使用 JSONPath，HEADER/COOKIE 使用 key。断言和条件支持 EQ、NE、EXISTS、EMPTY、CONTAINS、LENGTH_EQ、GT/GTE/LT/LTE、SCHEMA；条件额外支持 AND/OR/NOT。Schema 使用 Draft 2020-12，禁止远程引用。
 
+### 用例变量初始化
+
+CaseVariables 在 Engine 执行主流程前校验并初始化上下文。document.variables 必须为对象，变量名匹配 [A-Za-z_][A-Za-z0-9_]*；variableTimezone 默认为 Asia/Shanghai。当前时刻派生日期字段，sys.timestamp 为秒、timestampMs 为毫秒，UUID 和随机整数每个场景执行初始化一次。sys 用于执行时生成值，不是快照中的固定日期或随机值。
+
+自定义变量按 JSON 字段顺序通过 Expression.resolve 解析后写入 vars，允许引用之前已解析的 vars 及 project/env/run/sys；不执行脚本或任意函数。原有 SET_VARIABLE 和响应提取仍可覆盖同名场景变量。接口用例表单提供变量配置，场景协议亦可配置同一字段。日期/随机值不因 HTTP 切换环境而重复生成。保存时校验变量结构、名称和时区，缺失引用执行时产生可查看的失败报告。
+
 ### 执行限制
 
 | 项目 | 当前限制 |
@@ -211,14 +221,20 @@ Maintenance 启动 60 秒后、每小时清理一次：每批最多 500 条超�
 | GET/POST /projects；GET/PATCH/DELETE /projects/{id} | 项目查询、创建、修改与删除 |
 | GET /projects/{project}/environments | 查询固定环境 |
 | PUT /projects/{project}/environments/{id} | 修改已有环境 |
-| GET /apis；GET /scenarios | 名称查询与项目多选 |
+| GET /scenarios/{id} | 独立流程编辑页读取场景定义 |
+| GET /simple-cases/{id} | 独立编辑页加载接口用例 |
+| GET /apis；GET /scenarios；GET /simple-cases | 接口及两类用例名称查询与项目多选 |
 | GET/POST /projects/{project}/apis | 项目接口列表与创建 |
 | GET/POST /projects/{project}/scenarios | 项目场景列表与创建 |
 | PUT/DELETE /projects/{project}/apis/{id} | 编辑/删除接口 |
 | PUT/DELETE /projects/{project}/scenarios/{id} | 编辑/迁移/删除场景 |
+| GET/POST /projects/{project}/simple-cases | 接口用例列表与创建 |
+| PUT/DELETE /projects/{project}/simple-cases/{id} | 编辑/删除接口用例 |
 | POST /projects/{project}/openapi | OpenAPI 3 JSON 基础导入 |
 
-配置列表通常直接返回数组，并非所有列表都有分页包装。/apis、/scenarios 支持 search、projectIds；projectIds 可重复或逗号分隔，空值表示全部；/apis 还兼容单值 projectId。
+GET /simple-cases 的 search 同时匹配用例名称及 HTTP apiId 对应的当前接口 name / document.path，去除首尾空白并忽略大小写。接口名称或路径编辑后按最新定义搜索；过滤在后端完成，前端不再按用例名称二次过滤，以免丢失接口字段匹配结果。
+
+配置列表通常直接返回数组，并非所有列表都有分页包装。/apis、/scenarios、/simple-cases 支持 search、projectIds；projectIds 可重复或逗号分隔，空值表示全部；/apis 还兼容单值 projectId。
 
 成员创建参数为 username、password、role、enabled；修改为 version、role、enabled 和可选 password，空密码保留原值。用户名 3~64 位字母、数字、点、下划线或短横线；密码至少 12 字符且 UTF-8 不超过 72 字节。
 
@@ -229,6 +245,7 @@ Maintenance 启动 60 秒后、每小时清理一次：每批最多 500 条超�
 | GET/POST /inspection-jobs；PATCH/DELETE /inspection-jobs/{id} | Job 查询、创建、修改、删除 |
 | POST /inspection-jobs/{id}/enable 或 /pause | 启停 |
 | POST /inspection-jobs/{id}/runs | 立即执行，202 返回运行摘要 |
+| POST /simple-cases/{id}/runs | 执行接口用例，environmentCode、可选 params，202 返回运行摘要 |
 | POST /scenarios/{id}/runs | environmentCode、可选 params，202 返回运行摘要 |
 | POST /schedules/preview | 调度预览 |
 | GET /runs；GET /runs/{id} | 分页查询、运行详情 |
@@ -238,7 +255,7 @@ Maintenance 启动 60 秒后、每小时清理一次：每批最多 500 条超�
 | GET /scenario-runs/{id}/steps | 步骤分页，每页 50 |
 | GET /step-runs/{id}/payload | 请求响应、提取与断言正文 |
 
-Job 配置字段为 name、scenarioIds、environmentCode、params、scheduleType、intervalSeconds/cronExpression、zoneId、timeoutSeconds、failFast、enabled；编辑附带 version。当前无独立 GET /inspection-jobs/{id} 详情端点，列表包含编辑所需配置。
+Job 配置字段为 name、scenarioIds（可混合两类用例 ID）、environmentCode、params、scheduleType、intervalSeconds/cronExpression、zoneId、timeoutSeconds、failFast、enabled；编辑附带 version。当前无独立 GET /inspection-jobs/{id} 详情端点，列表包含编辑所需配置。
 
 GET /runs 返回 items、total、page、pageSize；page 从 0 开始，pageSize 默认 20、最大 100，按 createdAt、id 倒序。查询条件：jobName、status、triggerType、from、to；时间为 ISO 8601。后端保留 jobId 兼容参数，前端不提供该搜索框，并移除旧页面 URL 的 jobId。
 
@@ -248,17 +265,64 @@ jobName 去除首尾空格后忽略大小写，匹配当前 Job 名或运行保�
 
 ## 9. React 交互与缓存
 
+### 导航顺序与图标
+
+frontend/src/main.tsx 的 nav 数组统一维护排序与图标，渲染时仅按 manageMembers 过滤成员入口，不单独将其插入顶部。
+
+| 顺序 | 页面 | 路由 | 图标 |
+| --- | --- | --- | --- |
+| 1 | 项目管理 | /projects | DeploymentUnitOutlined |
+| 2 | 接口管理 | /apis | ApiOutlined |
+| 3 | 接口用例 | /simple-cases | ExperimentOutlined |
+| 4 | 场景用例 | /scenarios | ApartmentOutlined |
+| 5 | 巡检 Job | /inspection-jobs | ClockCircleOutlined |
+| 6 | 执行记录 | /runs | HistoryOutlined |
+| 7 | 成员管理 | /members | TeamOutlined |
+
+图标均不重复；成员入口仅 ADMIN 可见，直接访问成员 API 仍由后端校验权限。Workspace 管理 sidebarCollapsed，使用 localStorage 键 apiflow.sidebar.collapsed 保存状态；shell.sidebar-collapsed 将侧栏固定为 72px 并同步调整 main 宽度。收起后图标链接保留 aria-label，Tooltip 显示入口名称，折叠按钮提供 aria-expanded。
+
+
 项目、接口和场景查询条件通过 URL 同步。接口/场景项目多选，未选表示全部；场景编辑的原项目用于更新路径，目标项目通过 body.projectId 提交。
 
 环境配置为项目内弹窗；主流程/finally 为场景编辑页两个区域；HTTP 选择器可跨项目。复制使用新建表单，删除使用确认弹窗并展示后端错误。
 
 执行记录每 2 秒轮询；详情仅在 QUEUED/RUNNING 时每 2 秒轮询。步骤正文按需请求。批量删除仅当前页选择，分页或筛选变化清空；成功后清理选中状态及相关缓存，回到第一页。单条删除空页时回退前一页。
 
-Job 名称搜索框固定 240px，与状态、触发方式和时间筛选在 flex 行内排列，窄屏换行。Job 历史入口通过 jobName 跳转，不再使用隐藏的 Job ID 条件。
+Job 名称搜索框固定 240px，与状态、触发方式和时间筛选在 flex 行内排列，窄屏换行。Job 历史入口通过 jobName 跳转，不再使用隐藏的 Job ID 条件。输入框本地状态与 URL 条件分离；compositionstart 暂停提交，compositionend 提交完整中文，普通输入直接更新筛选。提交保留其他条件、移除旧 jobId、重置页码，使用 replace 更新 URL；外部 URL 变化同步输入值。
+
+场景列表打开执行弹窗时，依据 supportedEnvironments 优先选 Test，否则取首个支持环境。只显示支持的环境，用户可修改；后端仍校验 environmentCode。
+
+列表执行与编辑页保存并执行使用 reserveExecutionTab，在点击事件内、异步请求前预开结果 Tab，避免异步打开被浏览器拦截，并清除 opener。成功后导航至 /runs/{id}/flow，失败关闭预开页；浏览器阻止新 Tab 时提示允许后重试，不创建运行。新建或复制场景保存执行成功后，原页转为已保存场景的编辑地址。
+
+### 场景独立流程图编辑
+
+/scenarios/new、/scenarios/{id}/edit 由 ScenarioPage 承载；顶部以同一 flex 行排列名称、项目、支持环境和操作按钮，窄屏回退换行；页面 h1 保留为屏幕阅读器标题，减少可见标题占用。复制使用 new?copyFrom={id}，列表编辑/名称入口新 Tab 打开。通过 GET /scenarios/{id} 加载定义，保存沿用原 POST/PUT、revision 和 projectId 迁移协议，无新增数据表或步骤类型。
+
+scenarioFlow.ts 将 steps/finally 树转为 SVG 节点与边：顺序节点串联，IF 展示两个分支及汇合，FOREACH/POLL 展示子流程、返回与退出连接，TERMINATE 直接通向结束。布局按子树宽度自动计算，不保存 x/y，不允许自由边修改结构。ScenarioFlowCanvas 提供滚动、缩放、适应视图及节点选择，未选择时收起配置区以扩大画布。
+
+ScenarioStepInspector 配置七类步骤，沿用 HttpRequestPicker、JsonField；节点定位以稳定 step.id 为准，更新按不可变路径操作 steps 树。复制递归生成新 ID，分支新增可创建缺失的空数组；同层排序、整棵子树删除、启停、50 次步骤撤销/重做均作用于原协议。切换主流程/清理流程清空当前步骤操作历史；前后端均限制 500 步骤、10 层嵌套。元数据和变量设置不属于步骤撤销范围。
+
+保存并执行先持久化当前定义，再调用场景运行接口，随后在新 Tab 打开独立执行结果页 /runs/{id}/flow，保留原编辑页；列表选择环境执行也使用同一入口。执行记录列表也可在新 Tab 打开该页面。ExecutionFlowPage 每秒轮询至终态，支持自动跟随当前叶子步骤、选择 Job 中的用例、切换主流程/finally、停止及按快照重跑。ExecutionStepDetail 展示每次迭代的状态、时间、请求、响应和断言。beforeunload 与返回按钮确认保护未保存内容，查看者只能读取配置和图形。
+
+GET /runs/{id}/flow 从不可变运行快照生成图形结构，仅返回用例信息及步骤 ID、类型、名称、分支和循环结构，不返回环境密钥、请求覆盖或条件操作数。无需新增拓扑表。引擎在步骤开始和结束发布进度，ReportStore 按 stepKey 保存 RUNNING 行并在结束时更新同一行；运行终止时收敛未完成步骤状态。执行中的 payload 返回 pending，前端等步骤结束后按需读取脱敏正文，缓存键包含步骤状态。节点按状态聚合循环次数，未命中分支或提前结束的节点显示未执行。
+
+### 接口用例编辑页与调试历史
+
+/simple-cases/new、/simple-cases/{id}/edit 由 SingleCasePage 承载独立编辑、保存、选择环境、运行参数、验证和结果面板；复制使用 new?copyFrom={id}。保存并执行先提交配置，再调用运行接口，结果每秒轮询至终态，步骤 payload 按需查询；支持取消，运行编号通过页面 runId 参数保留。
+
+编辑页通过 reconcileEnvironment 立即协调支持环境与当前执行环境，保存并执行使用协调后的有效值；无支持环境时禁用执行。保存成功同步 single-case 详情缓存，切换接口迁移归属后无需刷新。SingleCaseResult 分离呈现状态指标、响应正文、断言表格、请求详情与响应头；断言明细新增 operator、key，旧明细缺失时显示占位。
+
+接口用例列表的 editor(row) 及执行操作通过 window.open(url, "_blank", "noopener,noreferrer") 打开 /simple-cases/{id}/edit，不替换原列表；点击名称同样走此入口。新建和复制维持当前 Tab 的独立页面。展示名称统一为“接口用例”，保留 SIMPLE_CASE、/simple-cases 和内部组件命名以保持兼容。
+
+SingleCaseResult 仅展示响应正文、断言结果、请求详情与响应头四类结果页签，不渲染提取变量页签；extract 配置、执行及持久化照常保留。HelpTip 基于 Ant Design Tooltip 和 InfoCircleOutlined，挂在“用例配置”“用例变量”“执行验证”标题旁，支持 hover/focus 触发及 aria-label。移除这三处正文常驻说明，错误提示与执行反馈仍直接展示。
+
+job_run.hidden_from_history 区分页面调试与正式历史。RunService.manual 仅为 SIMPLE_CASE 的独立运行设为 true，rerun 继承原标记；Job 触发保持 false，包括只包含接口用例的 Job。GET /runs 及兼容列表在数据库分页前统一过滤 hidden_from_history=true，详情接口仍可读取用于页面验证，该字段不是权限隔离机制。
+
+V15 对 job_id 为空、快照仅含一个 SIMPLE_CASE 且没有 Job 快照标识的旧记录补记隐藏；不隐藏 Job 的历史重跑。迁移只分类、不删除结果，调试数据仍沿用保留策略。建立 (hidden_from_history,created_at,id) 索引。
 
 ## 10. 迁移、部署与验证
 
-Flyway SQL 位于 backend/src/main/resources/db/migration，Java 迁移位于 backend/src/main/java/db/migration。当前迁移至 V14：
+Flyway SQL 位于 backend/src/main/resources/db/migration，Java 迁移位于 backend/src/main/java/db/migration。当前迁移至 V15：
 
 | 迁移 | 要点 |
 | --- | --- |
@@ -267,6 +331,7 @@ Flyway SQL 位于 backend/src/main/resources/db/migration，Java 迁移位于 ba
 | V11 / V12 | 历史开发数据重置与固定四环境初始化 |
 | V13 | 项目成员最高角色映射到全局角色并移除 project_member |
 | V14 | definition 与 inspection_job 创建/更新信息 |
+| V15 | job_run.hidden_from_history、历史单接口调试分类及查询索引 |
 
 V11 包含已获当时用户授权的历史测试数据删除语句，是历史迁移，不是日常重置或部署操作。升级旧库前需核对迁移状态并备份；本次文档更新不执行迁移、清空数据或改动运行配置。
 
@@ -280,7 +345,7 @@ npm --prefix frontend test
 npm --prefix frontend run build
 ~~~
 
-最近功能实现验证记录为后端 51 项、前端 3 项测试及前端构建；并已做独立 MySQL/API 验证。此数值是验证快照，不代表覆盖所有生产场景，本次仅修改文档，未重新运行应用测试。
+最近功能实现验证记录为后端 62 项、前端 9 项测试及前端构建；并已做独立 MySQL/API 验证。此数值是验证快照，不代表覆盖所有生产场景，接口用例新增后已验证本地模拟接口的手动、历史重跑及混合手动/定时巡检。
 
 scripts/smoke.py 会创建测试项目、账号、场景、Job 及运行，并调用本地模拟服务；scripts/roles-smoke.py 会创建并禁用角色验证账号。它们不是纯只读检查，不应在未知数据环境直接运行。
 

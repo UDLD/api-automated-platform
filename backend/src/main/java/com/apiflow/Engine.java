@@ -61,6 +61,7 @@ public class Engine {
     String status = "PASSED";
     String error = "";
     try {
+      CaseVariables.initialize(doc, c.values);
       walk(Json.arr(doc.get("steps")), c, null, 0);
     } catch (Halt h) {
       status = h.status;
@@ -112,6 +113,7 @@ public class Engine {
       record.put("startedAt", Instant.now().toString());
       record.put("status", "RUNNING");
       c.steps.add(record);
+      c.progress.accept(c.steps);
       long start = System.currentTimeMillis();
       try {
         switch (type) {
@@ -399,7 +401,9 @@ public class Engine {
       }
       Map<String, Object> check = new LinkedHashMap<>();
       check.put("source", a.get("source"));
+      check.put("operator", a.get("operator"));
       check.put("path", a.get("path"));
+      check.put("key", a.get("key"));
       check.put("actual", redact(actual, c));
       check.put("expected", redact(expected, c));
       check.put("passed", ok);

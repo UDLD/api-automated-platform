@@ -1,5 +1,6 @@
 import { resourceMetadataColumns } from "./resourceMetadata";
-import React, { useState, useEffect } from "react";
+import { reserveExecutionTab } from "./executionTab";
+import React, { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
   BrowserRouter,
@@ -33,10 +34,15 @@ import {
   Alert,
   Tabs,
   Spin,
+  Tooltip,
 } from "antd";
 import zhCN from "antd/locale/zh_CN";
 import {
   ApiOutlined,
+  MenuFoldOutlined,
+  MenuUnfoldOutlined,
+  ExperimentOutlined,
+  TeamOutlined,
   ApartmentOutlined,
   EnvironmentOutlined,
   ClockCircleOutlined,
@@ -59,20 +65,30 @@ import { JobCasePicker } from "./JobCasePicker";
 import { ProjectsPage } from "./ProjectsPage";
 import { ImportApi } from "./ProjectTools";
 import { MembersPage, roleLabels } from "./MembersPage";
+import { SingleCaseEditor } from "./SingleCaseEditor";
+import { SingleCasePage } from "./SingleCasePage";
+import { ScenarioPage } from "./ScenarioPage";
+import { ExecutionFlowPage } from "./ExecutionFlowPage";
 import "./style.css";
 const client = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } },
 });
 const nav = [
   ["projects", "项目管理", <DeploymentUnitOutlined />],
-  ["scenarios", "场景用例", <ApartmentOutlined />],
   ["apis", "接口管理", <ApiOutlined />],
+  ["simple-cases", "接口用例", <ExperimentOutlined />],
+  ["scenarios", "场景用例", <ApartmentOutlined />],
   ["inspection-jobs", "巡检 Job", <ClockCircleOutlined />],
   ["runs", "执行记录", <HistoryOutlined />],
+  ["members", "成员管理", <TeamOutlined />],
 ];
 const titles: Record<string, [string, string]> = {
   members: ["成员管理", "管理全局账号与角色。"],
   projects: ["项目管理", "管理项目与环境配置。"],
+  "simple-cases": [
+    "接口用例",
+    "针对单个接口配置请求、提取和断言，支持手动执行与巡检。",
+  ],
   scenarios: ["场景用例", "将接口组织成业务流程，通过判断和循环验证完整链路。"],
   apis: ["接口管理", "按项目维护接口，保存后即可在任意项目的场景中引用。"],
   environments: ["环境配置", "集中管理服务地址、环境变量和敏感配置。"],
@@ -182,6 +198,7 @@ function StepTree({
 function Login({ done }: { done: () => void }) {
   const [busy, setBusy] = useState(false);
   const { message } = AntApp.useApp();
+
   return (
     <div className="login">
       <div className="login-story">
@@ -248,15 +265,45 @@ function Login({ done }: { done: () => void }) {
   );
 }
 function sectionIsDefinition(section: string) {
-  return section === "apis" || section === "scenarios";
+  return ["apis", "scenarios", "simple-cases"].includes(section);
 }
 function Workspace() {
   const { message } = AntApp.useApp();
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem("apiflow.sidebar.collapsed") === "true";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        "apiflow.sidebar.collapsed",
+        String(sidebarCollapsed),
+      );
+    } catch {}
+  }, [sidebarCollapsed]);
+
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [filters, setFilters] = useSearchParams();
-  const section = useLocation().pathname.split("/")[1] || "projects";
+  const location = useLocation();
+  const section = location.pathname.split("/")[1] || "projects";
+  const singleEditor =
+    section === "simple-cases" &&
+    /^\/simple-cases\/(new|[0-9]+\/edit)\/?$/.test(location.pathname);
+  const singleEditorId = Number(location.pathname.split("/")[2]) || undefined;
+  const scenarioEditor =
+    section === "scenarios" &&
+    /^\/scenarios\/(new|[0-9]+\/edit)\/?$/.test(location.pathname);
+  const scenarioEditorId = Number(location.pathname.split("/")[2]) || undefined;
+  const executionView =
+    section === "runs" && /^\/runs\/[0-9]+\/flow\/?$/.test(location.pathname);
+  const executionRunId = Number(location.pathname.split("/")[2]);
+
   const definitionSection = sectionIsDefinition(section);
+  const caseSection = ["scenarios", "simple-cases"].includes(section);
   const selectedProjectIds = (
     filters.get("projectIds") ||
     filters.get("projectId") ||
@@ -285,6 +332,22 @@ function Workspace() {
   const [runTarget, setRunTarget] = useState<Doc>();
   const [executionEnvironment, setExecutionEnvironment] = useState<string>();
   const [runParams, setRunParams] = useState<Doc>({});
+  const [jobNameInput, setJobNameInput] = useState(
+    filters.get("jobName") || "",
+  );
+  const jobNameComposing = useRef(false);
+  const jobNameFilter = filters.get("jobName") || "";
+  useEffect(() => {
+    setJobNameInput(jobNameFilter);
+  }, [jobNameFilter]);
+  function searchJobName(value: string) {
+    const next = new URLSearchParams(filters);
+    next.delete("jobId");
+    if (value) next.set("jobName", value);
+    else next.delete("jobName");
+    setFilters(next, { replace: true });
+    setPage(1);
+  }
   const [page, setPage] = useState(1);
   const [selectedRuns, setSelectedRuns] = useState<React.Key[]>([]);
   const [deletingRuns, setDeletingRuns] = useState(false);
@@ -349,14 +412,21 @@ function Workspace() {
       ? String(project || "")
       : selectedProjectIds.join(",");
   const resources = useQuery<Doc[]>({
-    queryKey: ["resources", section, resourceScope],
+    queryKey: [
+      "resources",
+      section,
+      resourceScope,
+      section === "simple-cases" ? search : "",
+    ],
     queryFn: () =>
       api(
         section === "environments"
           ? `/projects/${project}/environments`
           : section === "inspection-jobs"
             ? "/inspection-jobs"
-            : `/${section}${resourceScope ? "?projectIds=" + resourceScope : ""}`,
+            : section === "simple-cases"
+              ? `/simple-cases?search=${encodeURIComponent(search)}${resourceScope ? "&projectIds=" + resourceScope : ""}`
+              : `/${section}${resourceScope ? "?projectIds=" + resourceScope : ""}`,
       ),
     enabled:
       logged === true &&
@@ -365,13 +435,19 @@ function Workspace() {
   });
   const jobScenarios = useQuery<Doc[]>({
     queryKey: ["job-scenarios"],
-    queryFn: () => api("/scenarios"),
+    queryFn: async () =>
+      (
+        await Promise.all([
+          api<Doc[]>("/scenarios"),
+          api<Doc[]>("/simple-cases"),
+        ])
+      ).flat(),
     enabled: logged === true,
   });
   const runs = useQuery<Doc>({
     queryKey: ["runs", page, filters.toString()],
     queryFn: () => api(`/runs?page=${page - 1}&${filters.toString()}`),
-    enabled: logged === true && section === "runs",
+    enabled: logged === true && section === "runs" && !executionView,
     refetchInterval: 2000,
   });
   const detail = useQuery<Doc>({
@@ -404,6 +480,18 @@ function Workspace() {
       variables: { tenant_id: "test" },
       secrets: {},
     },
+    "simple-cases": {
+      supportedEnvironments: ["Test"],
+      steps: [
+        {
+          id: "request",
+          type: "HTTP",
+          overrides: {},
+          extract: [],
+          assertions: [{ source: "STATUS", operator: "EQ", expected: 200 }],
+        },
+      ],
+    },
     scenarios: {
       schemaVersion: 1,
       steps: [],
@@ -421,6 +509,32 @@ function Workspace() {
     },
   };
   function editor(row?: Doc) {
+    if (section === "scenarios") {
+      if (row)
+        window.open(
+          `/scenarios/${row.id}/edit`,
+          "_blank",
+          "noopener,noreferrer",
+        );
+      else
+        navigate(
+          `/scenarios/new${selectedProjectIds.length === 1 ? "?projectId=" + selectedProjectIds[0] : ""}`,
+        );
+      return;
+    }
+    if (section === "simple-cases") {
+      if (row)
+        window.open(
+          `/simple-cases/${row.id}/edit`,
+          "_blank",
+          "noopener,noreferrer",
+        );
+      else
+        navigate(
+          `/simple-cases/new${selectedProjectIds.length === 1 ? "?projectId=" + selectedProjectIds[0] : ""}`,
+        );
+      return;
+    }
     setEditorError("");
     setCopySource(undefined);
     setEditorProject(
@@ -450,6 +564,14 @@ function Workspace() {
     setOpen(true);
   }
   function copyResource(row: Doc) {
+    if (section === "scenarios") {
+      navigate(`/scenarios/new?copyFrom=${row.id}`);
+      return;
+    }
+    if (section === "simple-cases") {
+      navigate(`/simple-cases/new?copyFrom=${row.id}`);
+      return;
+    }
     editor(row);
     setEditing(null);
     setCopySource(row);
@@ -549,30 +671,53 @@ function Workspace() {
     section === "runs"
       ? runs.data?.items || []
       : (resources.data || []).filter(
-          (r) => !search || r.name.includes(search),
+          (r) =>
+            section === "simple-cases" || !search || r.name.includes(search),
         );
   return (
-    <div className="shell">
+    <div className={`shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
       <aside className="sidebar">
-        <div className="brand">
-          <DeploymentUnitOutlined /> API Flow
+        <div className="sidebar-header">
+          <div className="brand">
+            <DeploymentUnitOutlined />
+            {!sidebarCollapsed && <span>API Flow</span>}
+          </div>
+          <Button
+            type="text"
+            size="small"
+            aria-label={sidebarCollapsed ? "展开侧边栏" : "收起侧边栏"}
+            aria-expanded={!sidebarCollapsed}
+            icon={
+              sidebarCollapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />
+            }
+            onClick={() => setSidebarCollapsed((value) => !value)}
+          />
         </div>
         <nav>
-          {identity.permissions?.manageMembers && (
-            <NavLink to="/members">
-              <ApartmentOutlined />
-              <span>成员管理</span>
-            </NavLink>
-          )}
-          {nav.map(([key, label, icon]) => (
-            <NavLink key={String(key)} to={"/" + key}>
-              {icon}
-              <span>{label}</span>
-            </NavLink>
-          ))}
+          {nav
+            .filter(
+              ([key]) =>
+                key !== "members" || identity.permissions?.manageMembers,
+            )
+            .map(([key, label, icon]) => (
+              <Tooltip
+                key={String(key)}
+                title={sidebarCollapsed ? label : undefined}
+                placement="right"
+              >
+                <NavLink to={"/" + key} aria-label={String(label)}>
+                  {icon}
+                  {!sidebarCollapsed && <span>{label}</span>}
+                </NavLink>
+              </Tooltip>
+            ))}
         </nav>
         <div className="sidebar-foot">
-          <span className="live-dot" /> 测试与巡检工作台
+          {!sidebarCollapsed && (
+            <>
+              <span className="live-dot" /> 测试与巡检工作台
+            </>
+          )}
           <Button
             aria-label="退出登录"
             type="text"
@@ -601,13 +746,39 @@ function Workspace() {
             </span>
           </Space>
         </header>
-        <div className="content">
+        <div
+          className={
+            scenarioEditor || executionView
+              ? "content scenario-content"
+              : "content"
+          }
+        >
           {section === "projects" ? (
             <ProjectsPage
               projects={projects.data || []}
               loading={projects.isLoading}
               error={projects.error}
               canManage={canManage}
+            />
+          ) : executionView ? (
+            <ExecutionFlowPage
+              key={executionRunId}
+              runId={executionRunId}
+              canEdit={canEdit}
+            />
+          ) : scenarioEditor ? (
+            <ScenarioPage
+              key={location.pathname + (filters.get("copyFrom") || "")}
+              id={scenarioEditorId}
+              projects={projects.data || []}
+              canEdit={canEdit}
+            />
+          ) : singleEditor ? (
+            <SingleCasePage
+              key={location.pathname + (filters.get("copyFrom") || "")}
+              id={singleEditorId}
+              projects={projects.data || []}
+              canEdit={canEdit}
             />
           ) : section === "members" ? (
             identity.permissions?.manageMembers ? (
@@ -683,8 +854,10 @@ function Workspace() {
                     新建
                     {section === "inspection-jobs"
                       ? " Job"
-                      : section === "scenarios"
-                        ? "场景"
+                      : caseSection
+                        ? section === "simple-cases"
+                          ? "接口用例"
+                          : "场景"
                         : section === "apis"
                           ? "接口"
                           : "环境"}
@@ -726,15 +899,19 @@ function Workspace() {
                         style={{ width: 240, flex: "0 0 240px" }}
                         placeholder="按 Job 名称搜索"
                         allowClear
-                        value={filters.get("jobName") || ""}
+                        value={jobNameInput}
+                        onCompositionStart={() => {
+                          jobNameComposing.current = true;
+                        }}
+                        onCompositionEnd={(event) => {
+                          jobNameComposing.current = false;
+                          setJobNameInput(event.currentTarget.value);
+                          searchJobName(event.currentTarget.value);
+                        }}
                         onChange={(event) => {
-                          const f = new URLSearchParams(filters);
-                          f.delete("jobId");
-                          if (event.target.value)
-                            f.set("jobName", event.target.value);
-                          else f.delete("jobName");
-                          setFilters(f);
-                          setPage(1);
+                          setJobNameInput(event.target.value);
+                          if (!jobNameComposing.current)
+                            searchJobName(event.target.value);
                         }}
                       />
 
@@ -787,8 +964,10 @@ function Workspace() {
                             : "全部" +
                               (section === "inspection-jobs"
                                 ? " Job"
-                                : section === "scenarios"
-                                  ? "场景"
+                                : caseSection
+                                  ? section === "simple-cases"
+                                    ? "接口用例"
+                                    : "场景"
                                   : section === "apis"
                                     ? "接口"
                                     : "环境")}
@@ -845,11 +1024,19 @@ function Workspace() {
                       )}
                       {!["runs", "environments"].includes(section) && (
                         <Input.Search
-                          aria-label="按名称搜索"
-                          placeholder="按名称搜索"
+                          aria-label={
+                            section === "simple-cases"
+                              ? "按用例或接口搜索"
+                              : "按名称搜索"
+                          }
+                          placeholder={
+                            section === "simple-cases"
+                              ? "用例名称 / 接口名称 / path"
+                              : "按名称搜索"
+                          }
                           value={search}
                           onChange={(e) => setSearch(e.target.value)}
-                          style={{ width: 240 }}
+                          style={{ width: 280 }}
                         />
                       )}
                     </div>
@@ -906,7 +1093,13 @@ function Workspace() {
                                 render: (v, r) => (
                                   <Button
                                     type="link"
-                                    onClick={() => setReport(r.id)}
+                                    onClick={() =>
+                                      window.open(
+                                        `/runs/${r.id}/flow`,
+                                        "_blank",
+                                        "noopener,noreferrer",
+                                      )
+                                    }
                                   >
                                     {v} <span className="muted">#{r.id}</span>
                                   </Button>
@@ -948,7 +1141,13 @@ function Workspace() {
                                   <Space>
                                     <Button
                                       type="link"
-                                      onClick={() => setReport(r.id)}
+                                      onClick={() =>
+                                        window.open(
+                                          `/runs/${r.id}/flow`,
+                                          "_blank",
+                                          "noopener,noreferrer",
+                                        )
+                                      }
                                     >
                                       查看详情
                                     </Button>
@@ -1058,7 +1257,7 @@ function Workspace() {
                                           ).length + " 个",
                                       },
                                     ]
-                                  : section === "scenarios"
+                                  : caseSection
                                     ? [
                                         {
                                           title: "支持环境",
@@ -1118,6 +1317,7 @@ function Workspace() {
                                 "projects",
                                 "apis",
                                 "scenarios",
+                                "simple-cases",
                                 "inspection-jobs",
                               ].includes(section)
                                 ? resourceMetadataColumns
@@ -1135,6 +1335,7 @@ function Workspace() {
                                     </Button>
                                     {[
                                       "scenarios",
+                                      "simple-cases",
                                       "apis",
                                       "inspection-jobs",
                                     ].includes(section) && (
@@ -1147,29 +1348,45 @@ function Workspace() {
                                         复制
                                       </Button>
                                     )}
-                                    {section === "scenarios" && (
+                                    {caseSection && (
                                       <Button
                                         type="link"
                                         disabled={!canEdit}
                                         icon={<PlayCircleOutlined />}
                                         onClick={() => {
+                                          if (r.kind === "SIMPLE_CASE") {
+                                            window.open(
+                                              `/simple-cases/${r.id}/edit`,
+                                              "_blank",
+                                              "noopener,noreferrer",
+                                            );
+                                            return;
+                                          }
                                           setRunTarget(r);
-                                          setExecutionEnvironment(undefined);
+                                          const environments =
+                                            supportedEnvironments(r);
+                                          setExecutionEnvironment(
+                                            environments.includes("Test")
+                                              ? "Test"
+                                              : environments[0],
+                                          );
                                         }}
                                       >
                                         执行
                                       </Button>
                                     )}
-                                    {["scenarios", "apis"].includes(
-                                      section,
-                                    ) && (
+                                    {[
+                                      "scenarios",
+                                      "simple-cases",
+                                      "apis",
+                                    ].includes(section) && (
                                       <Button
                                         type="link"
                                         danger
                                         disabled={!canEdit}
                                         onClick={() =>
                                           Modal.confirm({
-                                            title: `删除${section === "apis" ? "接口" : "场景"}“${r.name}”？`,
+                                            title: `删除${section === "apis" ? "接口" : section === "simple-cases" ? "接口用例" : "场景"}“${r.name}”？`,
                                             content:
                                               section === "apis"
                                                 ? "删除后将从接口列表移除，历史执行记录保留。被场景引用或仍被排队、执行中的任务使用时不可删除。"
@@ -1177,7 +1394,7 @@ function Workspace() {
                                             okText:
                                               section === "apis"
                                                 ? "删除接口"
-                                                : "删除场景",
+                                                : "删除用例",
                                             okButtonProps: { danger: true },
                                             onOk: async () => {
                                               try {
@@ -1193,7 +1410,7 @@ function Workspace() {
                                                 message.success(
                                                   section === "apis"
                                                     ? "接口已删除"
-                                                    : "场景已删除",
+                                                    : "用例已删除",
                                                 );
                                               } catch (error) {
                                                 message.error(
@@ -1305,7 +1522,7 @@ function Workspace() {
       <Drawer
         title={
           copySource
-            ? `复制${section === "apis" ? "接口" : section === "inspection-jobs" ? "巡检 Job" : "场景用例"}`
+            ? `复制${section === "apis" ? "接口" : section === "inspection-jobs" ? "巡检 Job" : section === "simple-cases" ? "接口用例" : "场景用例"}`
             : (editing ? (canWrite ? "编辑" : "查看") : "新建") +
               (titles[section]?.[0] || "")
         }
@@ -1464,7 +1681,7 @@ function Workspace() {
                 />
               </>
             )}
-            {section === "scenarios" && (
+            {caseSection && (
               <>
                 <label className="field">
                   <span>支持环境（至少选择一个）</span>
@@ -1481,34 +1698,46 @@ function Workspace() {
                 <Alert
                   showIcon
                   type="info"
-                  title="变量引用示例：${env.tenant_id}、${vars.token}、${loop.item.id}"
+                  title={
+                    section === "simple-cases"
+                      ? "变量引用示例：${env.tenant_id}、${run.email}"
+                      : "变量引用示例：${env.tenant_id}、${vars.token}、${loop.item.id}"
+                  }
                 />
-                <Tabs
-                  items={[
-                    {
-                      key: "steps",
-                      label: "主流程",
-                      children: (
-                        <StepsEditor
-                          value={doc.steps || []}
-                          onChange={(v) => setDoc({ ...doc, steps: v })}
-                          projectId={editorProject}
-                        />
-                      ),
-                    },
-                    {
-                      key: "finally",
-                      label: "清理步骤",
-                      children: (
-                        <StepsEditor
-                          value={doc.finally || []}
-                          onChange={(v) => setDoc({ ...doc, finally: v })}
-                          projectId={editorProject}
-                        />
-                      ),
-                    },
-                  ]}
-                />
+                {section === "simple-cases" ? (
+                  <SingleCaseEditor
+                    document={doc}
+                    projectId={editorProject}
+                    onChange={setDoc}
+                  />
+                ) : (
+                  <Tabs
+                    items={[
+                      {
+                        key: "steps",
+                        label: "主流程",
+                        children: (
+                          <StepsEditor
+                            value={doc.steps || []}
+                            onChange={(v) => setDoc({ ...doc, steps: v })}
+                            projectId={editorProject}
+                          />
+                        ),
+                      },
+                      {
+                        key: "finally",
+                        label: "清理步骤",
+                        children: (
+                          <StepsEditor
+                            value={doc.finally || []}
+                            onChange={(v) => setDoc({ ...doc, finally: v })}
+                            projectId={editorProject}
+                          />
+                        ),
+                      },
+                    ]}
+                  />
+                )}
               </>
             )}
             {section === "inspection-jobs" && (
@@ -1635,22 +1864,38 @@ function Workspace() {
         )}
       </Drawer>
       <Modal
-        title="执行场景"
+        title={runTarget?.kind === "SIMPLE_CASE" ? "执行接口用例" : "执行场景"}
         open={!!runTarget}
         onCancel={() => setRunTarget(undefined)}
         onOk={() =>
           act(async () => {
             if (!executionEnvironment) throw new Error("请选择执行环境");
-            const r = await api(`/scenarios/${runTarget!.id}/runs`, "POST", {
-              environmentCode: executionEnvironment,
-              params: runParams,
-            });
-            setRunTarget(undefined);
-            setReport(r.id);
+            const resultTab =
+              runTarget!.kind === "SIMPLE_CASE"
+                ? undefined
+                : reserveExecutionTab();
+            try {
+              const r = await api(
+                `/${runTarget!.kind === "SIMPLE_CASE" ? "simple-cases" : "scenarios"}/${runTarget!.id}/runs`,
+                "POST",
+                {
+                  environmentCode: executionEnvironment,
+                  params: runParams,
+                },
+              );
+              setRunTarget(undefined);
+              if (resultTab) {
+                if (!resultTab.closed)
+                  resultTab.location.replace(`/runs/${r.id}/flow`);
+              } else setReport(r.id);
+            } catch (error) {
+              resultTab?.close();
+              throw error;
+            }
           }, "已创建运行")
         }
       >
-        <p>执行当前保存的场景配置，结果独立保存为历史记录。</p>
+        <p>执行当前保存的用例配置，结果独立保存为历史记录。</p>
         <JsonField label="运行参数" value={runParams} onChange={setRunParams} />
         <Select
           style={{ width: "100%" }}

@@ -158,12 +158,64 @@ public class ApiController {
     return definitions("API", projectSelection(projectId, projectIds), search);
   }
 
+  @GetMapping("/scenarios/{id}")
+  public Object scenario(@PathVariable Long id) {
+    access.requireRead();
+    Definition scene = catalog.get(id);
+    if (!scene.kind.equals("SCENARIO")) throw new IllegalArgumentException(
+      "请选择场景用例"
+    );
+    return catalog.view(scene);
+  }
+
   @GetMapping("/scenarios")
   public Object scenarios(
     @RequestParam(required = false) List<String> projectIds,
     @RequestParam(defaultValue = "") String search
   ) {
     return definitions("SCENARIO", projectSelection(null, projectIds), search);
+  }
+
+  @GetMapping("/simple-cases/{id}")
+  public Object simpleCase(@PathVariable Long id) {
+    Definition definition = catalog.get(id);
+    if (
+      !definition.kind.equals("SIMPLE_CASE")
+    ) throw new IllegalArgumentException("请选择接口用例");
+    return catalog.view(definition);
+  }
+
+  @GetMapping("/simple-cases")
+  public Object simpleCases(
+    @RequestParam(required = false) List<String> projectIds,
+    @RequestParam(defaultValue = "") String search
+  ) {
+    access.requireRead();
+    return catalog.searchSimpleCases(
+      projectSelection(null, projectIds),
+      search
+    );
+  }
+
+  @DeleteMapping("/projects/{project}/simple-cases/{id}")
+  public Object deleteSimpleCase(
+    @PathVariable Long project,
+    @PathVariable Long id
+  ) {
+    projects.deleteSimpleCase(project, id);
+    return Map.of("ok", true);
+  }
+
+  @PostMapping("/simple-cases/{id}/runs")
+  @ResponseStatus(org.springframework.http.HttpStatus.ACCEPTED)
+  public Object runSimpleCase(
+    @PathVariable Long id,
+    @RequestBody Map<String, Object> body
+  ) {
+    if (
+      !catalog.get(id).kind.equals("SIMPLE_CASE")
+    ) throw new IllegalArgumentException("请选择接口用例");
+    return summary(service.manual(id, body));
   }
 
   @GetMapping("/inspection-jobs")
@@ -187,6 +239,7 @@ public class ApiController {
       case "environments" -> "ENVIRONMENT";
       case "apis" -> "API";
       case "scenarios" -> "SCENARIO";
+      case "simple-cases" -> "SIMPLE_CASE";
       default -> throw new IllegalArgumentException("未知资源");
     };
   }
@@ -302,6 +355,7 @@ public class ApiController {
       java.util.List<jakarta.persistence.criteria.Predicate> ps =
         new java.util.ArrayList<>();
 
+      ps.add(cb.isFalse(root.get("hiddenFromHistory")));
       if (jobId != null) ps.add(cb.equal(root.get("jobId"), jobId));
       if (jobName != null && !jobName.isBlank()) {
         String term = jobName
@@ -375,6 +429,12 @@ public class ApiController {
   public Object deleteRun(@PathVariable Long id) {
     service.deleteRun(id);
     return Map.of("ok", true);
+  }
+
+  @GetMapping("/runs/{id}/flow")
+  public Object runFlow(@PathVariable Long id) {
+    access.requireRead();
+    return RunFlow.view(service.get(id).snapshot);
   }
 
   @GetMapping("/runs/{id}")
