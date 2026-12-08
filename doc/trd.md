@@ -221,6 +221,7 @@ Maintenance 启动 60 秒后、每小时清理一次：每批最多 500 条超�
 | GET/POST /projects；GET/PATCH/DELETE /projects/{id} | 项目查询、创建、修改与删除 |
 | GET /projects/{project}/environments | 查询固定环境 |
 | PUT /projects/{project}/environments/{id} | 修改已有环境 |
+| GET /scenarios/{id} | 独立流程编辑页读取场景定义 |
 | GET /simple-cases/{id} | 独立编辑页加载接口用例 |
 | GET /apis；GET /scenarios；GET /simple-cases | 接口及两类用例名称查询与项目多选 |
 | GET/POST /projects/{project}/apis | 项目接口列表与创建 |
@@ -278,7 +279,7 @@ frontend/src/main.tsx 的 nav 数组统一维护排序与图标，渲染时仅�
 | 6 | 执行记录 | /runs | HistoryOutlined |
 | 7 | 成员管理 | /members | TeamOutlined |
 
-图标均不重复；成员入口仅 ADMIN 可见，直接访问成员 API 仍由后端校验权限。
+图标均不重复；成员入口仅 ADMIN 可见，直接访问成员 API 仍由后端校验权限。Workspace 管理 sidebarCollapsed，使用 localStorage 键 apiflow.sidebar.collapsed 保存状态；shell.sidebar-collapsed 将侧栏固定为 72px 并同步调整 main 宽度。收起后图标链接保留 aria-label，Tooltip 显示入口名称，折叠按钮提供 aria-expanded。
 
 
 项目、接口和场景查询条件通过 URL 同步。接口/场景项目多选，未选表示全部；场景编辑的原项目用于更新路径，目标项目通过 body.projectId 提交。
@@ -287,7 +288,23 @@ frontend/src/main.tsx 的 nav 数组统一维护排序与图标，渲染时仅�
 
 执行记录每 2 秒轮询；详情仅在 QUEUED/RUNNING 时每 2 秒轮询。步骤正文按需请求。批量删除仅当前页选择，分页或筛选变化清空；成功后清理选中状态及相关缓存，回到第一页。单条删除空页时回退前一页。
 
-Job 名称搜索框固定 240px，与状态、触发方式和时间筛选在 flex 行内排列，窄屏换行。Job 历史入口通过 jobName 跳转，不再使用隐藏的 Job ID 条件。
+Job 名称搜索框固定 240px，与状态、触发方式和时间筛选在 flex 行内排列，窄屏换行。Job 历史入口通过 jobName 跳转，不再使用隐藏的 Job ID 条件。输入框本地状态与 URL 条件分离；compositionstart 暂停提交，compositionend 提交完整中文，普通输入直接更新筛选。提交保留其他条件、移除旧 jobId、重置页码，使用 replace 更新 URL；外部 URL 变化同步输入值。
+
+场景列表打开执行弹窗时，依据 supportedEnvironments 优先选 Test，否则取首个支持环境。只显示支持的环境，用户可修改；后端仍校验 environmentCode。
+
+列表执行与编辑页保存并执行使用 reserveExecutionTab，在点击事件内、异步请求前预开结果 Tab，避免异步打开被浏览器拦截，并清除 opener。成功后导航至 /runs/{id}/flow，失败关闭预开页；浏览器阻止新 Tab 时提示允许后重试，不创建运行。新建或复制场景保存执行成功后，原页转为已保存场景的编辑地址。
+
+### 场景独立流程图编辑
+
+/scenarios/new、/scenarios/{id}/edit 由 ScenarioPage 承载；顶部以同一 flex 行排列名称、项目、支持环境和操作按钮，窄屏回退换行；页面 h1 保留为屏幕阅读器标题，减少可见标题占用。复制使用 new?copyFrom={id}，列表编辑/名称入口新 Tab 打开。通过 GET /scenarios/{id} 加载定义，保存沿用原 POST/PUT、revision 和 projectId 迁移协议，无新增数据表或步骤类型。
+
+scenarioFlow.ts 将 steps/finally 树转为 SVG 节点与边：顺序节点串联，IF 展示两个分支及汇合，FOREACH/POLL 展示子流程、返回与退出连接，TERMINATE 直接通向结束。布局按子树宽度自动计算，不保存 x/y，不允许自由边修改结构。ScenarioFlowCanvas 提供滚动、缩放、适应视图及节点选择，未选择时收起配置区以扩大画布。
+
+ScenarioStepInspector 配置七类步骤，沿用 HttpRequestPicker、JsonField；节点定位以稳定 step.id 为准，更新按不可变路径操作 steps 树。复制递归生成新 ID，分支新增可创建缺失的空数组；同层排序、整棵子树删除、启停、50 次步骤撤销/重做均作用于原协议。切换主流程/清理流程清空当前步骤操作历史；前后端均限制 500 步骤、10 层嵌套。元数据和变量设置不属于步骤撤销范围。
+
+保存并执行先持久化当前定义，再调用场景运行接口，随后在新 Tab 打开独立执行结果页 /runs/{id}/flow，保留原编辑页；列表选择环境执行也使用同一入口。执行记录列表也可在新 Tab 打开该页面。ExecutionFlowPage 每秒轮询至终态，支持自动跟随当前叶子步骤、选择 Job 中的用例、切换主流程/finally、停止及按快照重跑。ExecutionStepDetail 展示每次迭代的状态、时间、请求、响应和断言。beforeunload 与返回按钮确认保护未保存内容，查看者只能读取配置和图形。
+
+GET /runs/{id}/flow 从不可变运行快照生成图形结构，仅返回用例信息及步骤 ID、类型、名称、分支和循环结构，不返回环境密钥、请求覆盖或条件操作数。无需新增拓扑表。引擎在步骤开始和结束发布进度，ReportStore 按 stepKey 保存 RUNNING 行并在结束时更新同一行；运行终止时收敛未完成步骤状态。执行中的 payload 返回 pending，前端等步骤结束后按需读取脱敏正文，缓存键包含步骤状态。节点按状态聚合循环次数，未命中分支或提前结束的节点显示未执行。
 
 ### 接口用例编辑页与调试历史
 
@@ -328,7 +345,7 @@ npm --prefix frontend test
 npm --prefix frontend run build
 ~~~
 
-最近功能实现验证记录为后端 62 项、前端 5 项测试及前端构建；并已做独立 MySQL/API 验证。此数值是验证快照，不代表覆盖所有生产场景，接口用例新增后已验证本地模拟接口的手动、历史重跑及混合手动/定时巡检。
+最近功能实现验证记录为后端 62 项、前端 9 项测试及前端构建；并已做独立 MySQL/API 验证。此数值是验证快照，不代表覆盖所有生产场景，接口用例新增后已验证本地模拟接口的手动、历史重跑及混合手动/定时巡检。
 
 scripts/smoke.py 会创建测试项目、账号、场景、Job 及运行，并调用本地模拟服务；scripts/roles-smoke.py 会创建并禁用角色验证账号。它们不是纯只读检查，不应在未知数据环境直接运行。
 

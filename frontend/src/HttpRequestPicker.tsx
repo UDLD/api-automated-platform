@@ -5,10 +5,12 @@ export function HttpRequestPicker({
   step,
   onChange,
   scenarioProjectId,
+  suggestName = false,
 }: {
   step: Doc;
   onChange: (patch: Doc) => void;
   scenarioProjectId?: number;
+  suggestName?: boolean;
 }) {
   const projectId = step.projectId || scenarioProjectId;
   const projects = useQuery<Doc[]>({
@@ -58,7 +60,15 @@ export function HttpRequestPicker({
               value: a.id,
               label: `${a.document.method} ${a.document.path} · ${a.name}`,
             }))}
-            onChange={(v) => onChange({ projectId, apiId: v })}
+            onChange={(v) =>
+              onChange({
+                projectId,
+                apiId: v,
+                ...(suggestName && !step.name
+                  ? { name: interfaces.data?.find((api) => api.id === v)?.name }
+                  : {}),
+              })
+            }
           />
         </label>
       </div>

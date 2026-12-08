@@ -158,6 +158,16 @@ public class ApiController {
     return definitions("API", projectSelection(projectId, projectIds), search);
   }
 
+  @GetMapping("/scenarios/{id}")
+  public Object scenario(@PathVariable Long id) {
+    access.requireRead();
+    Definition scene = catalog.get(id);
+    if (!scene.kind.equals("SCENARIO")) throw new IllegalArgumentException(
+      "请选择场景用例"
+    );
+    return catalog.view(scene);
+  }
+
   @GetMapping("/scenarios")
   public Object scenarios(
     @RequestParam(required = false) List<String> projectIds,
@@ -419,6 +429,12 @@ public class ApiController {
   public Object deleteRun(@PathVariable Long id) {
     service.deleteRun(id);
     return Map.of("ok", true);
+  }
+
+  @GetMapping("/runs/{id}/flow")
+  public Object runFlow(@PathVariable Long id) {
+    access.requireRead();
+    return RunFlow.view(service.get(id).snapshot);
   }
 
   @GetMapping("/runs/{id}")
