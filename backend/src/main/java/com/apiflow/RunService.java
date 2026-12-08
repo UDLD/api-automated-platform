@@ -449,6 +449,7 @@ public class RunService {
       ) child.put("status", r.status);
     }
     reports.save(id, results);
+    reports.finishOpenSteps(id, r.status);
     r.result = Json.write(reports.summary(results));
     r.errorSummary =
       error == null ? null : error.substring(0, Math.min(250, error.length()));

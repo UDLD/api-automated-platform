@@ -8,9 +8,9 @@ export function SingleCaseResult({ run }: { run: Doc }) {
   const caseResult = run.results?.[0];
   const step = caseResult?.steps?.[0];
   const payload = useQuery<Doc>({
-    queryKey: ["debug-payload", step?.stepRunId],
+    queryKey: ["debug-payload", step?.stepRunId, step?.status],
     queryFn: () => api(`/step-runs/${step.stepRunId}/payload`),
-    enabled: !!step?.stepRunId,
+    enabled: !!step?.stepRunId && step?.status !== "RUNNING",
   });
   const data = payload.data || {};
   const response = data.response;

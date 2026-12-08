@@ -43,10 +43,9 @@ public class ReportStore {
       scenarios.saveAndFlush(scenario);
       for (Object value : Json.arr(r.get("steps"))) {
         Map<String, Object> s = Json.obj(value);
-        if ("RUNNING".equals(s.get("status"))) continue;
         String key = Json.str(s.get("key"));
         StepResult st = steps.findByStepKey(key).orElseGet(StepResult::new);
-        if (st.id != null) continue;
+        if (st.id != null && !"RUNNING".equals(st.status)) continue;
         st.scenarioRunId = scenario.id;
         st.stepKey = key;
         st.parentKey = Json.str(s.get("parent"));
@@ -69,7 +68,8 @@ public class ReportStore {
         }
         st.detail = Json.write(summary);
         steps.saveAndFlush(st);
-        Payload p = new Payload();
+        if ("RUNNING".equals(st.status)) continue;
+        Payload p = payloads.findByStepRunId(st.id).orElseGet(Payload::new);
         p.stepRunId = st.id;
         p.document = Json.write(payload);
         payloads.save(p);
@@ -107,6 +107,7 @@ public class ReportStore {
             .map(st -> {
               Map<String, Object> d = Json.map(st.detail);
               d.put("stepRunId", st.id);
+              d.put("status", st.status);
               return d;
             })
             .toList()
@@ -134,10 +135,16 @@ public class ReportStore {
     StepResult st = steps.findById(id).orElseThrow();
     ScenarioResult s = scenarios.findById(st.scenarioRunId).orElseThrow();
     access.checkRun(runs.findById(s.runId).orElseThrow());
+    if ("RUNNING".equals(st.status)) return Map.of("pending", true);
     return payloads
       .findByStepRunId(id)
       .map(p -> Json.map(p.document))
       .orElseGet(() -> Map.of("expired", true));
+  }
+
+  @Transactional
+  public void finishOpenSteps(Long runId, String status) {
+    steps.finishOpenSteps(runId, "PASSED".equals(status) ? "SKIPPED" : status);
   }
 
   @Transactional

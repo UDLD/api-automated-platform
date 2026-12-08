@@ -113,6 +113,7 @@ public class Engine {
       record.put("startedAt", Instant.now().toString());
       record.put("status", "RUNNING");
       c.steps.add(record);
+      c.progress.accept(c.steps);
       long start = System.currentTimeMillis();
       try {
         switch (type) {

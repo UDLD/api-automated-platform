@@ -1,5 +1,6 @@
 import { resourceMetadataColumns } from "./resourceMetadata";
-import React, { useState, useEffect } from "react";
+import { reserveExecutionTab } from "./executionTab";
+import React, { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
   BrowserRouter,
@@ -33,10 +34,13 @@ import {
   Alert,
   Tabs,
   Spin,
+  Tooltip,
 } from "antd";
 import zhCN from "antd/locale/zh_CN";
 import {
   ApiOutlined,
+  MenuFoldOutlined,
+  MenuUnfoldOutlined,
   ExperimentOutlined,
   TeamOutlined,
   ApartmentOutlined,
@@ -63,6 +67,8 @@ import { ImportApi } from "./ProjectTools";
 import { MembersPage, roleLabels } from "./MembersPage";
 import { SingleCaseEditor } from "./SingleCaseEditor";
 import { SingleCasePage } from "./SingleCasePage";
+import { ScenarioPage } from "./ScenarioPage";
+import { ExecutionFlowPage } from "./ExecutionFlowPage";
 import "./style.css";
 const client = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } },
@@ -192,6 +198,7 @@ function StepTree({
 function Login({ done }: { done: () => void }) {
   const [busy, setBusy] = useState(false);
   const { message } = AntApp.useApp();
+
   return (
     <div className="login">
       <div className="login-story">
@@ -262,6 +269,22 @@ function sectionIsDefinition(section: string) {
 }
 function Workspace() {
   const { message } = AntApp.useApp();
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem("apiflow.sidebar.collapsed") === "true";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        "apiflow.sidebar.collapsed",
+        String(sidebarCollapsed),
+      );
+    } catch {}
+  }, [sidebarCollapsed]);
+
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [filters, setFilters] = useSearchParams();
@@ -271,6 +294,14 @@ function Workspace() {
     section === "simple-cases" &&
     /^\/simple-cases\/(new|[0-9]+\/edit)\/?$/.test(location.pathname);
   const singleEditorId = Number(location.pathname.split("/")[2]) || undefined;
+  const scenarioEditor =
+    section === "scenarios" &&
+    /^\/scenarios\/(new|[0-9]+\/edit)\/?$/.test(location.pathname);
+  const scenarioEditorId = Number(location.pathname.split("/")[2]) || undefined;
+  const executionView =
+    section === "runs" && /^\/runs\/[0-9]+\/flow\/?$/.test(location.pathname);
+  const executionRunId = Number(location.pathname.split("/")[2]);
+
   const definitionSection = sectionIsDefinition(section);
   const caseSection = ["scenarios", "simple-cases"].includes(section);
   const selectedProjectIds = (
@@ -301,6 +332,22 @@ function Workspace() {
   const [runTarget, setRunTarget] = useState<Doc>();
   const [executionEnvironment, setExecutionEnvironment] = useState<string>();
   const [runParams, setRunParams] = useState<Doc>({});
+  const [jobNameInput, setJobNameInput] = useState(
+    filters.get("jobName") || "",
+  );
+  const jobNameComposing = useRef(false);
+  const jobNameFilter = filters.get("jobName") || "";
+  useEffect(() => {
+    setJobNameInput(jobNameFilter);
+  }, [jobNameFilter]);
+  function searchJobName(value: string) {
+    const next = new URLSearchParams(filters);
+    next.delete("jobId");
+    if (value) next.set("jobName", value);
+    else next.delete("jobName");
+    setFilters(next, { replace: true });
+    setPage(1);
+  }
   const [page, setPage] = useState(1);
   const [selectedRuns, setSelectedRuns] = useState<React.Key[]>([]);
   const [deletingRuns, setDeletingRuns] = useState(false);
@@ -400,7 +447,7 @@ function Workspace() {
   const runs = useQuery<Doc>({
     queryKey: ["runs", page, filters.toString()],
     queryFn: () => api(`/runs?page=${page - 1}&${filters.toString()}`),
-    enabled: logged === true && section === "runs",
+    enabled: logged === true && section === "runs" && !executionView,
     refetchInterval: 2000,
   });
   const detail = useQuery<Doc>({
@@ -462,6 +509,19 @@ function Workspace() {
     },
   };
   function editor(row?: Doc) {
+    if (section === "scenarios") {
+      if (row)
+        window.open(
+          `/scenarios/${row.id}/edit`,
+          "_blank",
+          "noopener,noreferrer",
+        );
+      else
+        navigate(
+          `/scenarios/new${selectedProjectIds.length === 1 ? "?projectId=" + selectedProjectIds[0] : ""}`,
+        );
+      return;
+    }
     if (section === "simple-cases") {
       if (row)
         window.open(
@@ -504,6 +564,10 @@ function Workspace() {
     setOpen(true);
   }
   function copyResource(row: Doc) {
+    if (section === "scenarios") {
+      navigate(`/scenarios/new?copyFrom=${row.id}`);
+      return;
+    }
     if (section === "simple-cases") {
       navigate(`/simple-cases/new?copyFrom=${row.id}`);
       return;
@@ -611,10 +675,23 @@ function Workspace() {
             section === "simple-cases" || !search || r.name.includes(search),
         );
   return (
-    <div className="shell">
+    <div className={`shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
       <aside className="sidebar">
-        <div className="brand">
-          <DeploymentUnitOutlined /> API Flow
+        <div className="sidebar-header">
+          <div className="brand">
+            <DeploymentUnitOutlined />
+            {!sidebarCollapsed && <span>API Flow</span>}
+          </div>
+          <Button
+            type="text"
+            size="small"
+            aria-label={sidebarCollapsed ? "展开侧边栏" : "收起侧边栏"}
+            aria-expanded={!sidebarCollapsed}
+            icon={
+              sidebarCollapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />
+            }
+            onClick={() => setSidebarCollapsed((value) => !value)}
+          />
         </div>
         <nav>
           {nav
@@ -623,14 +700,24 @@ function Workspace() {
                 key !== "members" || identity.permissions?.manageMembers,
             )
             .map(([key, label, icon]) => (
-              <NavLink key={String(key)} to={"/" + key}>
-                {icon}
-                <span>{label}</span>
-              </NavLink>
+              <Tooltip
+                key={String(key)}
+                title={sidebarCollapsed ? label : undefined}
+                placement="right"
+              >
+                <NavLink to={"/" + key} aria-label={String(label)}>
+                  {icon}
+                  {!sidebarCollapsed && <span>{label}</span>}
+                </NavLink>
+              </Tooltip>
             ))}
         </nav>
         <div className="sidebar-foot">
-          <span className="live-dot" /> 测试与巡检工作台
+          {!sidebarCollapsed && (
+            <>
+              <span className="live-dot" /> 测试与巡检工作台
+            </>
+          )}
           <Button
             aria-label="退出登录"
             type="text"
@@ -659,13 +746,32 @@ function Workspace() {
             </span>
           </Space>
         </header>
-        <div className="content">
+        <div
+          className={
+            scenarioEditor || executionView
+              ? "content scenario-content"
+              : "content"
+          }
+        >
           {section === "projects" ? (
             <ProjectsPage
               projects={projects.data || []}
               loading={projects.isLoading}
               error={projects.error}
               canManage={canManage}
+            />
+          ) : executionView ? (
+            <ExecutionFlowPage
+              key={executionRunId}
+              runId={executionRunId}
+              canEdit={canEdit}
+            />
+          ) : scenarioEditor ? (
+            <ScenarioPage
+              key={location.pathname + (filters.get("copyFrom") || "")}
+              id={scenarioEditorId}
+              projects={projects.data || []}
+              canEdit={canEdit}
             />
           ) : singleEditor ? (
             <SingleCasePage
@@ -793,15 +899,19 @@ function Workspace() {
                         style={{ width: 240, flex: "0 0 240px" }}
                         placeholder="按 Job 名称搜索"
                         allowClear
-                        value={filters.get("jobName") || ""}
+                        value={jobNameInput}
+                        onCompositionStart={() => {
+                          jobNameComposing.current = true;
+                        }}
+                        onCompositionEnd={(event) => {
+                          jobNameComposing.current = false;
+                          setJobNameInput(event.currentTarget.value);
+                          searchJobName(event.currentTarget.value);
+                        }}
                         onChange={(event) => {
-                          const f = new URLSearchParams(filters);
-                          f.delete("jobId");
-                          if (event.target.value)
-                            f.set("jobName", event.target.value);
-                          else f.delete("jobName");
-                          setFilters(f);
-                          setPage(1);
+                          setJobNameInput(event.target.value);
+                          if (!jobNameComposing.current)
+                            searchJobName(event.target.value);
                         }}
                       />
 
@@ -983,7 +1093,13 @@ function Workspace() {
                                 render: (v, r) => (
                                   <Button
                                     type="link"
-                                    onClick={() => setReport(r.id)}
+                                    onClick={() =>
+                                      window.open(
+                                        `/runs/${r.id}/flow`,
+                                        "_blank",
+                                        "noopener,noreferrer",
+                                      )
+                                    }
                                   >
                                     {v} <span className="muted">#{r.id}</span>
                                   </Button>
@@ -1025,7 +1141,13 @@ function Workspace() {
                                   <Space>
                                     <Button
                                       type="link"
-                                      onClick={() => setReport(r.id)}
+                                      onClick={() =>
+                                        window.open(
+                                          `/runs/${r.id}/flow`,
+                                          "_blank",
+                                          "noopener,noreferrer",
+                                        )
+                                      }
                                     >
                                       查看详情
                                     </Button>
@@ -1241,7 +1363,13 @@ function Workspace() {
                                             return;
                                           }
                                           setRunTarget(r);
-                                          setExecutionEnvironment(undefined);
+                                          const environments =
+                                            supportedEnvironments(r);
+                                          setExecutionEnvironment(
+                                            environments.includes("Test")
+                                              ? "Test"
+                                              : environments[0],
+                                          );
                                         }}
                                       >
                                         执行
@@ -1742,16 +1870,28 @@ function Workspace() {
         onOk={() =>
           act(async () => {
             if (!executionEnvironment) throw new Error("请选择执行环境");
-            const r = await api(
-              `/${runTarget!.kind === "SIMPLE_CASE" ? "simple-cases" : "scenarios"}/${runTarget!.id}/runs`,
-              "POST",
-              {
-                environmentCode: executionEnvironment,
-                params: runParams,
-              },
-            );
-            setRunTarget(undefined);
-            setReport(r.id);
+            const resultTab =
+              runTarget!.kind === "SIMPLE_CASE"
+                ? undefined
+                : reserveExecutionTab();
+            try {
+              const r = await api(
+                `/${runTarget!.kind === "SIMPLE_CASE" ? "simple-cases" : "scenarios"}/${runTarget!.id}/runs`,
+                "POST",
+                {
+                  environmentCode: executionEnvironment,
+                  params: runParams,
+                },
+              );
+              setRunTarget(undefined);
+              if (resultTab) {
+                if (!resultTab.closed)
+                  resultTab.location.replace(`/runs/${r.id}/flow`);
+              } else setReport(r.id);
+            } catch (error) {
+              resultTab?.close();
+              throw error;
+            }
           }, "已创建运行")
         }
       >
