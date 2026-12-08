@@ -2,6 +2,10 @@
 
 更新日期：2026-12-08。本文描述当前实现，不将早期规划作为已实现能力。产品行为见 [产品说明](product.md)，启动与部署命令见 [README](../README.md)。
 
+用例相关表设计、执行时序、快照、巡检调度和故障排查的集中说明，见 [用例、执行与巡检技术方案](case-execution-design.md)。
+
+面向使用者的页面操作与配置示例见 [平台使用手册](user-guide.md)。
+
 ## 1. 技术栈与代码结构
 
 | 层 | 当前方案 |
@@ -364,3 +368,6 @@ DashboardPage 路由 /dashboard，DashboardController 提供只读 GET /api/v1/d
 通过 JdbcTemplate 读取 definition 与 scenario_run/job_run，ROW_NUMBER 按用例 ID 分区，按运行 created_at、运行 ID、明细 ID 倒序取最近一个已结束运行中的已结束用例结果。包含 hiddenFromHistory 手动验证，排除 QUEUED/RUNNING，未关联到结果时为 UNEXECUTED；删除的定义不参与统计。成功率按 PASSED/(PASSED+FAILED)，四舍五入到 1 位小数，无分母返回 null。删除历史报告后按剩余结果重算，不额外维护统计快照。
 
 接口只查询元数据和错误摘要，不读取环境密钥、请求正文或步骤 payload。当前从数据库取得每个有效用例的一行结果，在服务内筛选聚合及分页，查询避免逐用例请求；超大规模部署需根据容量验证进一步下推聚合和分页。前端每 30 秒轮询，手动刷新仅触发大盘查询。结果跳转 /runs/{id}/flow?caseId={caseId}，流程页据此初始化选中用例。
+
+
+多用例运行先进入 /runs/{id}/cases（ExecutionCasesPage），展示快照中全部用例，支持名称和状态筛选，即使未产生 scenario_run 也保留为待执行/未执行。点击名称或详情以 target=_blank 打开 /runs/{id}/flow?caseId={caseId}，保留列表状态。单用例列表入口自动转到流程详情；旧多用例 /flow 未指定 caseId 时转到列表。指定 caseId 的详情固定当前用例，仅跟随该用例内部步骤，不自动切换其他用例。停止与重跑按钮明确作用于整次运行。
