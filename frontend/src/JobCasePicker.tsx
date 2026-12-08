@@ -25,16 +25,16 @@ export function JobCasePicker({
   return (
     <>
       <label className="field">
-        <span>选择场景（支持跨项目，按选择顺序执行）</span>
+        <span>选择用例（支持接口用例 / 场景，跨项目按顺序执行）</span>
         <Select
-          aria-label="巡检场景多选"
+          aria-label="巡检用例多选"
           mode="multiple"
           showSearch
           optionFilterProp="label"
           value={ids}
           options={scenarios.map((scene) => ({
             value: scene.id,
-            label: `${projectName(scene.projectId)} / ${scene.name} · #${scene.id}`,
+            label: `[${scene.kind === "SIMPLE_CASE" ? "接口用例" : "场景"}] ${projectName(scene.projectId)} / ${scene.name} · #${scene.id}`,
             disabled: !supportedEnvironments(scene).includes(
               environmentCode || "",
             ),
@@ -46,13 +46,13 @@ export function JobCasePicker({
         <Alert
           showIcon
           type="error"
-          title={`所选场景不支持 ${environmentLabel(environmentCode)} 或不可用，请移除：${unsupported.map((id) => scenarios.find((s) => s.id === id)?.name || "#" + id).join("、")}`}
+          title={`所选用例不支持 ${environmentLabel(environmentCode)} 或不可用，请移除：${unsupported.map((id) => scenarios.find((s) => s.id === id)?.name || "#" + id).join("、")}`}
         />
       )}
       {!ids.length && (
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description="请选择支持当前执行环境的场景"
+          description="请选择支持当前执行环境的用例"
         />
       )}
     </>
