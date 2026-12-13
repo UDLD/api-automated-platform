@@ -1,5 +1,6 @@
 import { resourceMetadataColumns } from "./resourceMetadata";
 import { DashboardPage } from "./DashboardPage";
+import { AccountPicker } from "./AccountPicker";
 import { reserveExecutionTab } from "./executionTab";
 import React, { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
@@ -1675,6 +1676,12 @@ function Workspace() {
                     onChange={(e) => setDoc({ ...doc, path: e.target.value })}
                   />
                 </label>
+                <AccountPicker
+                  projectId={editorProject}
+                  value={doc.accountName}
+                  inherit={false}
+                  onChange={(accountName) => setDoc({ ...doc, accountName })}
+                />
                 <JsonField
                   label="请求头"
                   value={doc.headers || {}}

@@ -14,13 +14,20 @@ import org.springframework.stereotype.Component;
 public class Engine {
 
   private final TargetPolicy targets;
+  private final AccountAuthentication authentication;
   private final HttpClient client = HttpClient.newBuilder()
     .connectTimeout(Duration.ofSeconds(5))
     .followRedirects(HttpClient.Redirect.NEVER)
     .build();
 
   public Engine(TargetPolicy targets) {
+    this(targets, null);
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired
+  public Engine(TargetPolicy targets, AccountAuthentication authentication) {
     this.targets = targets;
+    this.authentication = authentication;
   }
 
   public static class Halt extends RuntimeException {
@@ -38,6 +45,7 @@ public class Engine {
     public Map<String, Object> values = new LinkedHashMap<>();
     public Map<String, Object> apis;
     public Map<String, Object> environments = Map.of();
+    public Map<String, Object> authenticationAccounts = Map.of();
     public List<Map<String, Object>> steps = new ArrayList<>();
     public BooleanSupplier canceled;
     public Runnable checkpoint;
@@ -229,6 +237,7 @@ public class Engine {
   ) throws Exception {
     Object oldEnv = c.values.get("env"),
       oldServices = c.values.get("services");
+    Map<String, Object> oldAccounts = c.authenticationAccounts;
     if (step.containsKey("environmentId")) {
       Map<String, Object> target = Json.obj(
         c.environments.get(Json.str(step.get("environmentId")))
@@ -238,6 +247,7 @@ public class Engine {
       );
       c.values.put("env", target.get("variables"));
       c.values.put("services", target.get("services"));
+      c.authenticationAccounts = Json.obj(target.get("accounts"));
       record.put("environmentId", step.get("environmentId"));
     }
     record.put("projectId", step.get("projectId"));
@@ -247,6 +257,7 @@ public class Engine {
     } finally {
       c.values.put("env", oldEnv);
       c.values.put("services", oldServices);
+      c.authenticationAccounts = oldAccounts;
     }
   }
 
@@ -270,9 +281,54 @@ public class Engine {
         template.put(k, merged);
       } else template.put(k, v);
     });
+    String accountName = Json.str(
+      s.containsKey("accountName")
+        ? s.get("accountName")
+        : api.get("accountName")
+    );
+    template.remove("accountName");
+    Map<String, String> authHeaders = Map.of();
+    if (!accountName.isBlank()) {
+      Map<String, Object> saved = Json.obj(
+        c.authenticationAccounts.get(accountName)
+      );
+      if (
+        saved.isEmpty() || authentication == null
+      ) throw new IllegalArgumentException(
+        "当前接口环境缺少 Account：" + accountName
+      );
+      var auth = authentication.headers(saved, c::check, c.deadline);
+      authHeaders = auth.headers();
+      for (String sensitive : auth.sensitive())
+        if (!sensitive.isBlank()) c.sensitive.put(
+          "account-" + c.sensitive.size(),
+          sensitive
+        );
+      if (auth.warning() != null) record.put(
+        "authenticationWarning",
+        auth.warning()
+      );
+      record.put("accountName", accountName);
+      Map<String, Object> remainingHeaders = new LinkedHashMap<>(
+        Json.obj(template.get("headers"))
+      );
+      Set<String> generated = new HashSet<>();
+      authHeaders
+        .keySet()
+        .forEach(k -> generated.add(k.toLowerCase(Locale.ROOT)));
+      remainingHeaders
+        .keySet()
+        .removeIf(k -> generated.contains(k.toLowerCase(Locale.ROOT)));
+      template.put("headers", remainingHeaders);
+    }
     Map<String, Object> request = Json.obj(
       Expression.resolve(template, c.values)
     );
+    Map<String, Object> requestHeaders = new LinkedHashMap<>(
+      Json.obj(request.get("headers"))
+    );
+    requestHeaders.putAll(authHeaders);
+    request.put("headers", requestHeaders);
     Map<String, Object> services = Json.obj(c.values.get("services"));
     String base = Json.str(services.get(Json.str(request.get("service"))));
     if (base.isBlank()) throw new IllegalArgumentException(

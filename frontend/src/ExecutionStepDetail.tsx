@@ -105,6 +105,14 @@ export function ExecutionStepDetail({
           {occurrence.error && (
             <Alert type="error" showIcon title={occurrence.error} />
           )}
+          {occurrence.authenticationWarning && (
+            <Alert
+              type="warning"
+              showIcon
+              title={occurrence.authenticationWarning}
+              description="本次使用仍在有效期内的缓存认证信息。"
+            />
+          )}
           {occurrence.status === "RUNNING" ? (
             <Alert
               showIcon

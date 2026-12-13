@@ -217,6 +217,7 @@ export function SingleCasePage({
             <SingleCaseEditor
               document={document}
               projectId={projectId}
+              environmentCode={effectiveEnvironment}
               onChange={setDocument}
             />
           ) : (

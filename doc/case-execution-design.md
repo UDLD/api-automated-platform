@@ -45,6 +45,8 @@ flowchart LR
 ```mermaid
 erDiagram
   definition ||--o{ definition : project_id
+  definition ||--o{ environment_account : environment_id
+  environment_account ||--o{ account_token_cache : configuration_generations
   definition }o--o{ inspection_job : scenario_ids_JSON
   inspection_job o|--o{ job_run : job_id
   inspection_job ||--o{ schedule_gap : job_id
@@ -505,3 +507,12 @@ FROM inspection_job WHERE id = :job_id;
 | 数据库演进 | [SQL 迁移](../backend/src/main/resources/db/migration)、[Java 迁移](../backend/src/main/java/db/migration) |
 
 数据库最终结构需合并 SQL 与 Java 迁移阅读，不能仅参考 V1。关键阶段为 V3 报告拆表、V7/V10 移除发布引用、V8/V9 全局 Job、V11/V12 固定环境、V13 全局角色、V14 审计字段、V15 隐藏接口手动验证。Flyway 迁移号与业务版本没有关联。
+
+
+## 14. 环境 Account 扩展
+
+V16 增加 environment_account（按环境和名称唯一、加密配置、当前缓存代次、乐观锁）和 account_token_cache（加密 Header、刷新/过期时间、失败退避与安全错误）。它们与平台成员账号 platform_account 不同。
+
+API 和 HTTP 步骤通过 accountName 选择；Catalog 构建快照时按 HTTP API 项目和执行环境解析对应配置，将加密认证配置与 cacheKey 放入 stepEnvironments 的 authenticationAccounts。Token 本体只在独立缓存中动态读取，不进入快照。旧快照配置和新配置代次隔离，但同一 Account 的数据库行锁保证不同时刷新。
+
+Engine 在业务请求之前获取 Header，并覆盖大小写同名字段；认证失败只在旧缓存仍有效时允许回退，否则步骤失败。没有业务请求重试。后台刷新使用独立 accountTokenScheduler，与手动/巡检执行池相互独立；正常窗口为过期前 5 分钟，短有效期最多使用一半窗口。完整接口、加密和失效规则见技术设计的“环境 Account 自动认证设计”。

@@ -166,7 +166,14 @@ public class Worker {
           Map<String, Object> variables = catalog.decryptEnvironment(target);
           targetEnvironments.put(
             key,
-            Map.of("variables", variables, "services", target.get("services"))
+            Map.of(
+              "variables",
+              variables,
+              "services",
+              target.get("services"),
+              "accounts",
+              Json.obj(target.get("authenticationAccounts"))
+            )
           );
           Json.obj(target.get("secrets"))
             .keySet()
