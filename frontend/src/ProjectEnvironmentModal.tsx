@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { App, Alert, Button, Empty, Input, Modal, Spin } from "antd";
+import { App, Alert, Button, Empty, Input, Modal, Spin, Tabs } from "antd";
+import { AccountManager } from "./AccountManager";
 import { api, type Doc } from "./api";
 
 export function ProjectEnvironmentModal({
@@ -19,6 +20,7 @@ export function ProjectEnvironmentModal({
     queryFn: () => api(`/projects/${project.id}/environments`),
   });
   const [selected, setSelected] = useState<number>();
+  const [area, setArea] = useState("settings");
   const [editing, setEditing] = useState<Doc>();
   const [name, setName] = useState("");
   const [services, setServices] = useState("{}");
@@ -108,7 +110,7 @@ export function ProjectEnvironmentModal({
       title={`${project.name} · 配置环境`}
       open
       onCancel={onClose}
-      width={960}
+      width={1120}
       footer={
         <>
           <Button onClick={onClose}>关闭</Button>
@@ -116,7 +118,10 @@ export function ProjectEnvironmentModal({
             type="primary"
             loading={busy}
             disabled={
-              readOnly || selected === undefined || environments.isError
+              readOnly ||
+              selected === undefined ||
+              environments.isError ||
+              area !== "settings"
             }
             onClick={save}
           >
@@ -144,7 +149,7 @@ export function ProjectEnvironmentModal({
                 <button
                   key={env.id}
                   type="button"
-                  disabled={busy || readOnly}
+                  disabled={busy}
                   className={selected === env.id ? "selected" : ""}
                   onClick={() => select(env)}
                 >
@@ -161,7 +166,23 @@ export function ProjectEnvironmentModal({
           )}
         </aside>
         <div className="environment-form">
-          {selected !== undefined && (
+          <Tabs
+            activeKey={area}
+            onChange={setArea}
+            items={[
+              { key: "settings", label: "环境配置" },
+              { key: "accounts", label: "Account 管理" },
+            ]}
+          />
+          {area === "accounts" && selected !== undefined && (
+            <AccountManager
+              key={selected}
+              projectId={project.id}
+              environmentId={selected}
+              readOnly={readOnly}
+            />
+          )}
+          {area === "settings" && selected !== undefined && (
             <>
               <h3>{name}</h3>
               {error && (

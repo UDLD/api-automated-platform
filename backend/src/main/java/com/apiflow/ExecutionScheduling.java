@@ -8,6 +8,11 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 public class ExecutionScheduling {
 
   @Bean
+  public ThreadPoolTaskScheduler accountTokenScheduler() {
+    return scheduler("apiflow-account-refresh-");
+  }
+
+  @Bean
   public ThreadPoolTaskScheduler manualExecutionScheduler() {
     return scheduler("apiflow-manual-dispatch-");
   }

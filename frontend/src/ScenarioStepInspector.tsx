@@ -3,6 +3,7 @@ import { HttpRequestPicker } from "./HttpRequestPicker";
 import { JsonField } from "./StepsEditor";
 import { stepLabels } from "./scenarioFlow";
 import type { Doc } from "./api";
+import { AccountPicker } from "./AccountPicker";
 export function ScenarioStepInspector({
   step,
   projectId,
@@ -51,6 +52,11 @@ export function ScenarioStepInspector({
             step={step}
             scenarioProjectId={projectId}
             onChange={onChange}
+          />
+          <AccountPicker
+            projectId={step.projectId || projectId}
+            value={step.accountName}
+            onChange={(accountName) => onChange({ accountName })}
           />
           <JsonField
             label="请求覆盖（headers / query / body）"
