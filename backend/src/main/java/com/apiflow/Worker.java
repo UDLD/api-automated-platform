@@ -18,17 +18,90 @@ public class Worker {
   private final RunService service;
   private final Engine engine;
   private final Catalog catalog;
-  private final ExecutorService pool = Executors.newFixedThreadPool(4);
-  private final Set<Long> submitted = ConcurrentHashMap.newKeySet();
+  private final ExecutorService manualPool;
+  private final ExecutorService inspectionPool;
+  private final Set<Long> manualSubmitted = ConcurrentHashMap.newKeySet();
+  private final Set<Long> inspectionSubmitted = ConcurrentHashMap.newKeySet();
+  private final int manualThreads;
+  private final int inspectionThreads;
 
-  public Worker(RunService s, Engine e, Catalog c) {
+  public Worker(
+    RunService s,
+    Engine e,
+    Catalog c,
+    @org.springframework.beans.factory.annotation.Value(
+      "${platform.manual-execution-threads:4}"
+    ) int manualThreads,
+    @org.springframework.beans.factory.annotation.Value(
+      "${platform.inspection-execution-threads:4}"
+    ) int inspectionThreads
+  ) {
+    if (
+      manualThreads < 1 || inspectionThreads < 1
+    ) throw new IllegalArgumentException("执行线程数必须大于 0");
     service = s;
     engine = e;
     catalog = c;
+    this.manualThreads = manualThreads;
+    this.inspectionThreads = inspectionThreads;
+    manualPool = Executors.newFixedThreadPool(
+      manualThreads,
+      namedThreads("apiflow-manual-")
+    );
+    inspectionPool = Executors.newFixedThreadPool(
+      inspectionThreads,
+      namedThreads("apiflow-inspection-")
+    );
   }
 
-  @Scheduled(fixedDelay = 1000)
+  private static ThreadFactory namedThreads(String prefix) {
+    var sequence = new java.util.concurrent.atomic.AtomicInteger();
+    return task -> new Thread(task, prefix + sequence.incrementAndGet());
+  }
+
+  static boolean inspectionRun(Run run) {
+    return (
+      run.jobId != null ||
+      "SCHEDULED".equals(run.triggerType) ||
+      ("RERUN".equals(run.triggerType) &&
+        run.snapshot != null &&
+        Json.map(run.snapshot).containsKey("job"))
+    );
+  }
+
+  private void submitQueued(boolean inspectionLane) {
+    Set<Long> submitted = inspectionLane
+      ? inspectionSubmitted
+      : manualSubmitted;
+    int capacity = inspectionLane ? inspectionThreads : manualThreads;
+    ExecutorService pool = inspectionLane ? inspectionPool : manualPool;
+    if (submitted.size() >= capacity) return;
+    for (Run r : service.runs().findByStatusOrderByIdAsc("QUEUED")) {
+      if (inspectionRun(r) != inspectionLane) continue;
+      if (submitted.size() >= capacity) break;
+      if (!submitted.add(r.id)) continue;
+      try {
+        pool.submit(() -> {
+          try {
+            execute(r.id);
+          } finally {
+            submitted.remove(r.id);
+          }
+        });
+      } catch (RejectedExecutionException rejected) {
+        submitted.remove(r.id);
+      }
+    }
+  }
+
+  @Scheduled(fixedDelay = 1000, scheduler = "manualExecutionScheduler")
+  public void dispatchManual() {
+    submitQueued(false);
+  }
+
+  @Scheduled(fixedDelay = 1000, scheduler = "taskScheduler")
   public void dispatch() {
+    submitQueued(true);
     for (InspectionJob j : service.jobs().findAll())
       if (
         j.enabled &&
@@ -43,16 +116,6 @@ public class Worker {
           );
         }
       }
-    for (Run r : service.runs().findByStatusOrderByIdAsc("QUEUED")) {
-      if (submitted.size() >= 4) break;
-      if (submitted.add(r.id)) pool.submit(() -> {
-        try {
-          execute(r.id);
-        } finally {
-          submitted.remove(r.id);
-        }
-      });
-    }
     for (Run r : service.runs().findByStatusOrderByIdAsc("RUNNING"))
       if (
         r.heartbeatAt != null &&
@@ -161,6 +224,7 @@ public class Worker {
 
   @PreDestroy
   public void stop() {
-    pool.shutdownNow();
+    manualPool.shutdownNow();
+    inspectionPool.shutdownNow();
   }
 }

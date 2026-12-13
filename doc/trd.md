@@ -1,6 +1,6 @@
 # API Flow 技术设计
 
-更新日期：2026-12-08。本文描述当前实现，不将早期规划作为已实现能力。产品行为见 [产品说明](product.md)，启动与部署命令见 [README](../README.md)。
+更新日期：2026-12-13。本文描述当前实现，不将早期规划作为已实现能力。产品行为见 [产品说明](product.md)，启动与部署命令见 [README](../README.md)。
 
 用例相关表设计、执行时序、快照、巡检调度和故障排查的集中说明，见 [用例、执行与巡检技术方案](case-execution-design.md)。
 
@@ -188,7 +188,9 @@ CaseVariables 在 Engine 执行主流程前校验并初始化上下文。documen
 
 ## 6. 调度、队列与快照
 
-Worker 每秒扫描到期 Job、排队运行及失联运行；当前进程有 4 个运行工作线程，每个 Job 内场景按顺序串行。platform.worker-enabled=false 会同时关闭该组件的调度、执行与失联扫描。
+Worker 将直接手动用例执行与巡检运行分为两个独立线程池，默认各 4 个工作线程；分别通过 platform.manual-execution-threads / platform.inspection-execution-threads（环境变量 MANUAL_EXECUTION_THREADS / INSPECTION_EXECUTION_THREADS）调整，启动时要求大于 0。manualExecutionScheduler 每秒独立扫描手动队列，taskScheduler 负责巡检队列、到期 Job、失联扫描及既有维护任务。两池独立 submitted 集合与容量检查，队列中巡检积压不会因已满而阻止后续手动任务提交。
+
+分类以 jobId 和快照来源为准：直接接口/场景运行及普通用例 RERUN 进入手动池；Job 立即执行、定时执行及 snapshot.job 存在的 Job RERUN 进入巡检池，不能仅看 triggerType=MANUAL。每个 Job 内用例仍按顺序串行。停机时关闭两个执行池，数据库队列、认领、取消、心跳与终态协议不变；无需迁移。platform.worker-enabled=false 同时关闭 Worker 的两类扫描、执行及失联检测。线程隔离不代表数据库连接、CPU 或目标服务资源也完全隔离。
 
 RunService.trigger 在短事务内锁定 Job，检查计划时点、启停、幂等键和 activeRunId。定时运行使用 (job_id, scheduled_at) 去重，Job 手动触发可携带 Idempotency-Key。存在活跃运行时创建 SKIPPED 记录；正常创建 QUEUED 记录并设置 activeRunId。HTTP 不在入队事务内执行。
 
