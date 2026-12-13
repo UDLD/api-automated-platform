@@ -2,15 +2,18 @@ import { CaseVariableFields } from "./CaseVariableFields";
 import { HttpRequestPicker } from "./HttpRequestPicker";
 import { JsonField } from "./StepsEditor";
 import type { Doc } from "./api";
+import { AccountPicker } from "./AccountPicker";
 
 export function SingleCaseEditor({
   document,
   projectId,
   onChange,
+  environmentCode,
 }: {
   document: Doc;
   projectId?: number;
   onChange: (document: Doc) => void;
+  environmentCode?: string;
 }) {
   const request = document.steps?.[0] || { id: "request", type: "HTTP" };
   const change = (patch: Doc) =>
@@ -25,6 +28,12 @@ export function SingleCaseEditor({
         step={request}
         scenarioProjectId={projectId}
         onChange={change}
+      />
+      <AccountPicker
+        projectId={request.projectId || projectId}
+        value={request.accountName}
+        environmentCode={environmentCode}
+        onChange={(accountName) => change({ accountName })}
       />
       <JsonField
         label="请求覆盖（headers / query / body / timeoutMs）"

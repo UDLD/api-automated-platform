@@ -83,6 +83,14 @@ export function SingleCaseResult({ run }: { run: Doc }) {
         <Alert key={error as string} showIcon type="error" title={error} />
       ))}
       {payload.error && <Alert type="error" title={payload.error.message} />}
+      {step?.authenticationWarning && (
+        <Alert
+          type="warning"
+          showIcon
+          title={step.authenticationWarning}
+          description="本次使用仍在有效期内的缓存认证信息。"
+        />
+      )}
       {data.expired && (
         <Alert type="warning" title="该次验证的请求响应明细已清理。" />
       )}

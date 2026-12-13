@@ -14,6 +14,8 @@ spring:
   flyway:
     enabled: true
 platform:
+  manual-execution-threads: ${MANUAL_EXECUTION_THREADS:4}
+  inspection-execution-threads: ${INSPECTION_EXECUTION_THREADS:4}
   username: ${ADMIN_USER:admin}
   password: ${ADMIN_PASSWORD:}
   secret-key: ${SECRET_KEY:}

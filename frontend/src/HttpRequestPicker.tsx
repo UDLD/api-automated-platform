@@ -43,6 +43,7 @@ export function HttpRequestPicker({
                 projectId: v,
                 apiId: undefined,
                 environmentId: undefined,
+                accountName: undefined,
               })
             }
           />
@@ -64,6 +65,7 @@ export function HttpRequestPicker({
               onChange({
                 projectId,
                 apiId: v,
+                accountName: undefined,
                 ...(suggestName && !step.name
                   ? { name: interfaces.data?.find((api) => api.id === v)?.name }
                   : {}),

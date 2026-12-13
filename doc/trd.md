@@ -1,6 +1,6 @@
 # API Flow 技术设计
 
-更新日期：2026-12-08。本文描述当前实现，不将早期规划作为已实现能力。产品行为见 [产品说明](product.md)，启动与部署命令见 [README](../README.md)。
+更新日期：2026-12-13。本文描述当前实现，不将早期规划作为已实现能力。产品行为见 [产品说明](product.md)，启动与部署命令见 [README](../README.md)。
 
 用例相关表设计、执行时序、快照、巡检调度和故障排查的集中说明，见 [用例、执行与巡检技术方案](case-execution-design.md)。
 
@@ -188,7 +188,9 @@ CaseVariables 在 Engine 执行主流程前校验并初始化上下文。documen
 
 ## 6. 调度、队列与快照
 
-Worker 每秒扫描到期 Job、排队运行及失联运行；当前进程有 4 个运行工作线程，每个 Job 内场景按顺序串行。platform.worker-enabled=false 会同时关闭该组件的调度、执行与失联扫描。
+Worker 将直接手动用例执行与巡检运行分为两个独立线程池，默认各 4 个工作线程；分别通过 platform.manual-execution-threads / platform.inspection-execution-threads（环境变量 MANUAL_EXECUTION_THREADS / INSPECTION_EXECUTION_THREADS）调整，启动时要求大于 0。manualExecutionScheduler 每秒独立扫描手动队列，taskScheduler 负责巡检队列、到期 Job、失联扫描及既有维护任务。两池独立 submitted 集合与容量检查，队列中巡检积压不会因已满而阻止后续手动任务提交。
+
+分类以 jobId 和快照来源为准：直接接口/场景运行及普通用例 RERUN 进入手动池；Job 立即执行、定时执行及 snapshot.job 存在的 Job RERUN 进入巡检池，不能仅看 triggerType=MANUAL。每个 Job 内用例仍按顺序串行。停机时关闭两个执行池，数据库队列、认领、取消、心跳与终态协议不变；无需迁移。platform.worker-enabled=false 同时关闭 Worker 的两类扫描、执行及失联检测。线程隔离不代表数据库连接、CPU 或目标服务资源也完全隔离。
 
 RunService.trigger 在短事务内锁定 Job，检查计划时点、启停、幂等键和 activeRunId。定时运行使用 (job_id, scheduled_at) 去重，Job 手动触发可携带 Idempotency-Key。存在活跃运行时创建 SKIPPED 记录；正常创建 QUEUED 记录并设置 activeRunId。HTTP 不在入队事务内执行。
 
@@ -371,3 +373,19 @@ DashboardPage 路由 /dashboard，DashboardController 提供只读 GET /api/v1/d
 
 
 多用例运行先进入 /runs/{id}/cases（ExecutionCasesPage），展示快照中全部用例，支持名称和状态筛选，即使未产生 scenario_run 也保留为待执行/未执行。点击名称或详情以 target=_blank 打开 /runs/{id}/flow?caseId={caseId}，保留列表状态。单用例列表入口自动转到流程详情；旧多用例 /flow 未指定 caseId 时转到列表。指定 caseId 的详情固定当前用例，仅跟随该用例内部步骤，不自动切换其他用例。停止与重跑按钮明确作用于整次运行。
+
+## 环境 Account 自动认证设计（2026-12-13）
+
+V16 新增 environment_account 与 account_token_cache。environment_account 保存 id、environment_id、name、config_cipher、cache_key、deleted、version，UNIQUE(environment_id,name)；config_cipher 使用现有 Secrets 的 AES-GCM 保存 account/password/curl/header_mode/expire_time。account_token_cache 以 64 字符 cache_key 为主键，保存 headers_cipher、refreshed_at、expired_at、next_attempt_at、last_error；headers_cipher 中的 Header 和用于报告脱敏的敏感值均加密。
+
+AccountAuthentication 负责校验、快照、缓存和认证；AuthCurl 用受限词法解析 curl，绝不调用 shell。允许 --url、-X/--request、-H/--header、-d/--data/--data-raw/--data-binary 及内联请求体，拒绝 @文件、重定向/TLS 绕过和不支持的参数。认证 HttpClient 连接超时 5 秒、请求最多 10 秒且受用例剩余期限约束，响应最多 1 MiB，不跟随重定向。认证同样使用 TargetPolicy 主机白名单和地址校验。
+
+HTTP 选择用 accountName 表示逻辑名称：API document.accountName 为默认，步骤存在 accountName 字段时覆盖（空字符串显式禁用，字段缺省继承）。Catalog.referenceSnapshot 在 HTTP API 项目所选 environment_code 下查同名 Account，把加密 configCipher、Account ID、environmentId、cacheKey 写入 stepEnvironments[envId].authenticationAccounts[name]。无法匹配时入队校验失败，不跨环境/项目回退。快照不含动态 Token。Worker 解密普通环境并把 Account 快照交给 Context，Engine.scopedHttp 随目标环境切换 accounts 上下文，完成后恢复。
+
+引擎先获取认证 Header，移除模板中大小写同名字段，再解析其余请求变量，最后注入认证 Header。这样即使原 Authorization 引用了无效变量，只要被 Account 覆盖也不会误报缺失。认证返回的完整 Header、原始提取值及密码注册到 Context.sensitive，因此自定义 Header 或响应回显同样被脱敏。认证错误消息不包含 URL 查询、密码或响应正文；有效缓存回退记录 authenticationWarning 并在执行结果页显示。
+
+Token 查询/刷新在独立服务事务中对 environment_account 加 PESSIMISTIC_WRITE 锁，防止多线程/多实例同一 Account 并发登录；缓存按配置代次区分，旧快照不会误用新账号密码生成的 Token。认证成功后按 expire_time 计算 expired_at；提前窗口 min(300 秒,有效期/2)。失败记录安全 last_error、30 秒 next_attempt_at，通过 AuthenticationFailure 的 noRollbackFor 保留诊断；仍有效的缓存允许回退，已过期则抛错阻止业务 HTTP。不存在自动业务重试。
+
+AccountTokenRefresh 使用独立 accountTokenScheduler，每 30 秒扫描最多 100 个已使用且需刷新的当前 Account；未曾获取 Token 的账号不后台首次登录。worker-enabled=false 同时关闭主动刷新，但显式执行认证服务仍可使用。旧配置代次缓存保留供历史快照使用，当前不自动清理代次缓存；大规模账号数量需额外评估刷新吞吐和保留策略。
+
+API 前缀 /api/v1/projects/{project}/environments/{environment}/accounts：GET 列表、POST 创建、PATCH /{id} 更新（携带 version）、DELETE /{id} 逻辑删除、POST /parse-curl 校验导入、POST /{id}/test 测试已保存模板（不写缓存）、POST /{id}/refresh 强制刷新。现有 AccessInterceptor 对这些写入要求 PROJECT_ADMIN/ADMIN。返回 current_token 仅含 Header 名及 ******；密码固定掩码、curl 为空并通过 has_curl 标记已有加密模板，避免模板中的字面量凭据泄露。GET 允许其他有效全局角色读取脱敏元数据。

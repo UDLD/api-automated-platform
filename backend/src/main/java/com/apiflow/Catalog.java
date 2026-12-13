@@ -10,8 +10,15 @@ public class Catalog {
   private final Definitions definitions;
   private final Secrets secrets;
   private final Access access;
+  private final AccountAuthentication authentication;
 
-  public Catalog(Definitions d, Secrets s, Access a) {
+  public Catalog(
+    Definitions d,
+    Secrets s,
+    Access a,
+    AccountAuthentication authentication
+  ) {
+    this.authentication = authentication;
     definitions = d;
     secrets = s;
     access = a;
@@ -436,7 +443,22 @@ public class Catalog {
         );
         step.put("environmentId", target.id);
         step.put("projectId", api.projectId);
-        environments.put(target.id.toString(), Json.map(target.document));
+        Map<String, Object> targetSnapshot = Json.obj(
+          environments.computeIfAbsent(target.id.toString(), key -> {
+            Map<String, Object> env = Json.map(target.document);
+            env.put("authenticationAccounts", new LinkedHashMap<>());
+            return env;
+          })
+        );
+        String accountName = Json.str(
+          step.containsKey("accountName")
+            ? step.get("accountName")
+            : Json.map(api.document).get("accountName")
+        );
+        step.put("accountName", accountName);
+        if (!accountName.isBlank()) Json.obj(
+          targetSnapshot.get("authenticationAccounts")
+        ).put(accountName, authentication.snapshot(target.id, accountName));
       });
     }
     return Map.of(
