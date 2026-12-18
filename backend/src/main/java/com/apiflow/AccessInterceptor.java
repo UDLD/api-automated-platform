@@ -40,6 +40,13 @@ public class AccessInterceptor implements WebMvcConfigurer {
               req.getMethod()
             );
             if (root.equals("members")) access.requireAdmin();
+            else if (
+              root.equals("mock") &&
+              Set.of(
+                "/api/v1/mock/preview",
+                "/api/v1/mock/parse-curl"
+              ).contains(req.getRequestURI())
+            ) access.requireRead();
             else if (!write || root.equals("schedules")) access.requireRead();
             else if (
               root.equals("projects") &&

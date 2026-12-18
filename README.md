@@ -234,3 +234,14 @@ OpenAPI 复杂引用与合并、数据集导入、通知、公共子场景、任
 ### AI 接口测试 Skill
 
 [apiflow-api-testing](skills/apiflow-api-testing/SKILL.md) 提供项目/API 发现、接口与场景用例创建、巡检 Job、异步执行和结果分析流程。附 Python 标准库客户端，自动处理 Cookie、CSRF 和结果轮询；平台地址、用户名、密码通过 APIFLOW_BASE_URL、APIFLOW_USERNAME、APIFLOW_PASSWORD 注入，凭据不写入 Skill。完整 payload 见 Skill 的 references 目录。
+
+## Mock 服务
+
+Mock 已集成到 API Flow 现有前后端，在左侧 **Mock 服务 → Mock 配置 / 调用日志** 使用，无需另起服务或登录。无服务空间，配置不关联项目、环境、Account、用例或巡检任务。
+
+- 管理页面：`/mock/config`、`/mock/logs`（本地通常为 `http://127.0.0.1:5173`）。
+- 管理 API：`/api/v1/mock/**`，复用平台登录、CSRF 与全局查看/编辑权限。
+- 实际调用：`http://127.0.0.1:18080/mock-api/{接口路径}`（端口跟随平台），不要求平台登录。
+- 数据由 Flyway V17 在平台数据库创建 Mock 专用表，不创建空间或独立成员表。
+
+新增接口、设置响应规则后即可调用。支持条件匹配、默认兜底、延迟、Curl 导入、调试与脱敏日志。详细配置见 [Mock 使用与技术说明](doc/mock-service.md)。
