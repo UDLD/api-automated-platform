@@ -1,4 +1,5 @@
 import { resourceMetadataColumns } from "./resourceMetadata";
+import { MockPage } from "./MockPage";
 import { DashboardPage } from "./DashboardPage";
 import { AccountPicker } from "./AccountPicker";
 import { reserveExecutionTab } from "./executionTab";
@@ -56,6 +57,10 @@ import {
   ArrowRightOutlined,
   DeploymentUnitOutlined,
   BarChartOutlined,
+  CloudServerOutlined,
+  ControlOutlined,
+  FileSearchOutlined,
+  DownOutlined,
 } from "@ant-design/icons";
 import { api, login, time, labels, type Doc } from "./api";
 import { StepsEditor, JsonField } from "./StepsEditor";
@@ -85,9 +90,11 @@ const nav = [
   ["scenarios", "场景用例", <ApartmentOutlined />],
   ["inspection-jobs", "巡检 Job", <ClockCircleOutlined />],
   ["runs", "执行记录", <HistoryOutlined />],
+  ["mock", "Mock 服务", <CloudServerOutlined />],
   ["members", "成员管理", <TeamOutlined />],
 ];
 const titles: Record<string, [string, string]> = {
+  mock: ["Mock 服务", "配置模拟接口与查询调用日志。"],
   dashboard: ["数据大盘", "查看用例资产与最近执行状态。"],
   members: ["成员管理", "管理全局账号与角色。"],
   projects: ["项目管理", "管理项目与环境配置。"],
@@ -291,6 +298,7 @@ function Workspace() {
     } catch {}
   }, [sidebarCollapsed]);
 
+  const [mockExpanded, setMockExpanded] = useState(true);
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [filters, setFilters] = useSearchParams();
@@ -437,7 +445,7 @@ function Workspace() {
       ),
     enabled:
       logged === true &&
-      !["runs", "projects", "members", "dashboard"].includes(section) &&
+      !["runs", "projects", "members", "dashboard", "mock"].includes(section) &&
       (section !== "environments" || !!project),
   });
   const jobScenarios = useQuery<Doc[]>({
@@ -706,18 +714,69 @@ function Workspace() {
               ([key]) =>
                 key !== "members" || identity.permissions?.manageMembers,
             )
-            .map(([key, label, icon]) => (
-              <Tooltip
-                key={String(key)}
-                title={sidebarCollapsed ? label : undefined}
-                placement="right"
-              >
-                <NavLink to={"/" + key} aria-label={String(label)}>
-                  {icon}
-                  {!sidebarCollapsed && <span>{label}</span>}
-                </NavLink>
-              </Tooltip>
-            ))}
+            .map(([key, label, icon]) =>
+              key === "mock" ? (
+                <div
+                  className={`mock-nav-group ${section === "mock" ? "active" : ""}`}
+                  key="mock"
+                >
+                  <Tooltip
+                    title={sidebarCollapsed ? "Mock 服务" : undefined}
+                    placement="right"
+                  >
+                    <button
+                      className="mock-nav-parent"
+                      aria-label="Mock 服务"
+                      aria-expanded={mockExpanded}
+                      onClick={() => setMockExpanded((value) => !value)}
+                    >
+                      {icon}
+                      {!sidebarCollapsed && (
+                        <>
+                          <span>Mock 服务</span>
+                          <DownOutlined
+                            className={mockExpanded ? "expanded" : ""}
+                          />
+                        </>
+                      )}
+                    </button>
+                  </Tooltip>
+                  {mockExpanded && (
+                    <div className="mock-nav-children">
+                      {[
+                        ["config", "Mock 配置", <ControlOutlined />],
+                        ["logs", "调用日志", <FileSearchOutlined />],
+                      ].map(([value, title, childIcon]) => (
+                        <Tooltip
+                          key={String(value)}
+                          title={sidebarCollapsed ? title : undefined}
+                          placement="right"
+                        >
+                          <NavLink
+                            to={`/mock/${value}`}
+                            aria-label={String(title)}
+                          >
+                            {childIcon}
+                            {!sidebarCollapsed && <span>{title}</span>}
+                          </NavLink>
+                        </Tooltip>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <Tooltip
+                  key={String(key)}
+                  title={sidebarCollapsed ? label : undefined}
+                  placement="right"
+                >
+                  <NavLink to={"/" + key} aria-label={String(label)}>
+                    {icon}
+                    {!sidebarCollapsed && <span>{label}</span>}
+                  </NavLink>
+                </Tooltip>
+              ),
+            )}
         </nav>
         <div className="sidebar-foot">
           {!sidebarCollapsed && (
@@ -760,7 +819,15 @@ function Workspace() {
               : "content"
           }
         >
-          {section === "dashboard" ? (
+          {section === "mock" ? (
+            <MockPage
+              key={location.pathname}
+              mode={
+                location.pathname.split("/")[2] === "logs" ? "logs" : "config"
+              }
+              canEdit={canEdit}
+            />
+          ) : section === "dashboard" ? (
             <DashboardPage />
           ) : section === "projects" ? (
             <ProjectsPage
