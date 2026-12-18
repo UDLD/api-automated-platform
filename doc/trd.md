@@ -389,3 +389,9 @@ Token 查询/刷新在独立服务事务中对 environment_account 加 PESSIMIST
 AccountTokenRefresh 使用独立 accountTokenScheduler，每 30 秒扫描最多 100 个已使用且需刷新的当前 Account；未曾获取 Token 的账号不后台首次登录。worker-enabled=false 同时关闭主动刷新，但显式执行认证服务仍可使用。旧配置代次缓存保留供历史快照使用，当前不自动清理代次缓存；大规模账号数量需额外评估刷新吞吐和保留策略。
 
 API 前缀 /api/v1/projects/{project}/environments/{environment}/accounts：GET 列表、POST 创建、PATCH /{id} 更新（携带 version）、DELETE /{id} 逻辑删除、POST /parse-curl 校验导入、POST /{id}/test 测试已保存模板（不写缓存）、POST /{id}/refresh 强制刷新。现有 AccessInterceptor 对这些写入要求 PROJECT_ADMIN/ADMIN。返回 current_token 仅含 Header 名及 ******；密码固定掩码、curl 为空并通过 has_curl 标记已有加密模板，避免模板中的字面量凭据泄露。GET 允许其他有效全局角色读取脱敏元数据。
+
+## Mock 集成模块（2026-12-15）
+
+Mock 后端位于 `com.apiflow.mock`，由现有 Spring Boot 扫描并部署；React `MockPage` 复用主应用导航、API客户端及权限。管理路由 `/api/v1/mock/**` 由现有 Security/AccessInterceptor 校验：读取及配置预览/Curl解析允许全局查看角色，配置写入要求编辑权限。运行时 `/mock-api`、`/mock-api/**` 独立放行和忽略CSRF，不能影响管理路由的认证与CSRF。
+
+Flyway V17 在现有平台库新增 mock_endpoint、mock_rule、mock_request_log，不包含空间、独立成员或环境外键。接口方法与归一化路径摘要唯一；规则以父接口悲观锁串行校验默认唯一性，配置更新携带version乐观锁。Mock实际调用不使用自动化执行线程池、不调用真实上游。匹配、响应边界、日志和API详细设计见[Mock模块说明](mock-service.md)。

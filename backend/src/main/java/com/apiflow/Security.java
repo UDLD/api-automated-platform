@@ -43,13 +43,21 @@ public class Security {
     return http
       .authorizeHttpRequests(a ->
         a
-          .requestMatchers("/api/v1/csrf", "/api/v1/login", "/error")
+          .requestMatchers(
+            "/api/v1/csrf",
+            "/api/v1/login",
+            "/error",
+            "/mock-api",
+            "/mock-api/**"
+          )
           .permitAll()
           .anyRequest()
           .authenticated()
       )
       .csrf(c ->
-        c.csrfTokenRepository(CookieCsrfTokenRepository.withHttpOnlyFalse())
+        c
+          .csrfTokenRepository(CookieCsrfTokenRepository.withHttpOnlyFalse())
+          .ignoringRequestMatchers("/mock-api", "/mock-api/**")
       )
       .formLogin(f ->
         f
